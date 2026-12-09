@@ -1,0 +1,7 @@
+clust L=  205 nbar=1e-03 N=   8615 pi_max= 20 <K>=   57.2 <K^2>/<K>^2= 1.10 | multipole(nmax=20)      0.3s (search    0.2) | naive          1s [extrap. from 8615 verts] | ratio      3x
+clust L=  205 nbar=3e-03 N=  25845 pi_max= 20 <K>=  158.5 <K^2>/<K>^2= 1.05 | multipole(nmax=20)      2.3s (search    1.2) | naive         11s [extrap. from 25845 verts] | ratio      5x
+clust L=  205 nbar=1e-02 N=  86151 pi_max= 20 <K>=  510.3 <K^2>/<K>^2= 1.01 | multipole(nmax=20)     22.3s (search   11.0) | naive        315s [extrap. from 5504 verts] | ratio     14x
+clust L=  205 nbar=1e-03 N=   8615 pi_max= 60 <K>=  155.8 <K^2>/<K>^2= 1.04 | multipole(nmax=20)      1.5s (search    1.1) | naive          4s [extrap. from 8615 verts] | ratio      3x
+clust L=  205 nbar=3e-03 N=  25845 pi_max= 60 <K>=  460.8 <K^2>/<K>^2= 1.02 | multipole(nmax=20)     11.9s (search    8.8) | naive         83s [extrap. from 6272 verts] | ratio      7x
+clust L=  205 nbar=1e-02 N=  86151 pi_max= 60 <K>= 1518.4 <K^2>/<K>^2= 1.01 | multipole(nmax=20)    124.0s (search   90.4) | naive       2866s [extrap. from 640 verts] | ratio     23x
+clust L=  400 nbar=1e-02 N= 640000 pi_max= 20 <K>=  510.7 <K^2>/<K>^2= 1.01 | multipole(nmax=20)    172.8s (search   87.1) | naive       2378s [extrap. from 5440 verts] | ratio     14x

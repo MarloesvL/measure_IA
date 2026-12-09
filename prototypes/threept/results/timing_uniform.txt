@@ -1,0 +1,6 @@
+unif  L=  205 nbar=1e-03 N=   8615 pi_max= 20 <K>=   50.2 <K^2>/<K>^2= 1.02 | multipole(nmax=20)      0.3s (search    0.2) | naive          1s [extrap. from 8615 verts] | ratio      2x
+unif  L=  205 nbar=3e-03 N=  25845 pi_max= 20 <K>=  150.8 <K^2>/<K>^2= 1.01 | multipole(nmax=20)      2.3s (search    1.3) | naive          9s [extrap. from 25845 verts] | ratio      4x
+unif  L=  205 nbar=1e-02 N=  86151 pi_max= 20 <K>=  502.6 <K^2>/<K>^2= 1.00 | multipole(nmax=20)     22.7s (search   11.7) | naive        291s [extrap. from 5952 verts] | ratio     13x
+unif  L=  205 nbar=1e-03 N=   8615 pi_max= 60 <K>=  151.0 <K^2>/<K>^2= 1.01 | multipole(nmax=20)      1.5s (search    1.2) | naive          4s [extrap. from 8615 verts] | ratio      2x
+unif  L=  205 nbar=3e-03 N=  25845 pi_max= 60 <K>=  452.5 <K^2>/<K>^2= 1.00 | multipole(nmax=20)     12.3s (search    9.3) | naive         75s [extrap. from 6912 verts] | ratio      6x
+unif  L=  205 nbar=1e-02 N=  86151 pi_max= 60 <K>= 1507.9 <K^2>/<K>^2= 1.00 | multipole(nmax=20)    127.3s (search   94.2) | naive       2789s [extrap. from 640 verts] | ratio     22x
