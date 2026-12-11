@@ -589,13 +589,15 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			If True (default), the RR-normalised jackknife realisations ('gg', 'g+', '++') get the random terms
 			a uniform random catalogue would give after removing the sub-box (analytic, infinite randoms): the
 			exact union RR, the DR and RD terms for 'gg' ((DD - RD - SR + RR) / RR) and the shape-random term
-			for 'g+' ((S_ED D - S_ED R) / RR). Requires r_max to be at most half the box. The pair-mean 'ED' / 'EE' realisations involve no randoms
-			and need no correction.
+			for 'g+' ((S_ED D - S_ED R) / RR). Requires r_max to be at most half the box. The pair-mean
+			'ED' / 'EE' realisations involve no randoms and need no correction.
 
 		Notes
 		-----
 		Output groups (under the snapshot group): '3d/xi_gg', '3d/xi_g_plus', '3d/xi_plus_plus', '3d/ED' and
-		'3d/EE'. See plans/3D_ALIGNMENT_PLAN.md.
+		'3d/EE'; see the Output page of the documentation. The estimators, and their jackknife edge correction,
+		are defined on the Estimator definitions page. The axis ratio 'q' and the line of sight 'LOS' are not
+		used and may be omitted.
 		"""
 		masks = self.rename_input_keys(masks, self._input_name_map)
 		L, edge_correction = self._validate_measure_3d_options(corr_type, num_jk, jk_edge_correction)

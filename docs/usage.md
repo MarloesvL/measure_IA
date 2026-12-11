@@ -108,3 +108,28 @@ Use `corr_type="all"` to measure $g+$, $gg$ and $++$ together. `"both"` keeps it
 $g+$ and $gg$ only, so existing scripts are unaffected. The lightcone works the same way, with
 `e1_density_sample` and `e2_density_sample` instead, except that `IA_estimator="clusters"` is not
 defined for shape-shape and raises.
+
+## 3D alignment (box)
+
+`measure_xi_3d` measures the alignment of 3D major axes in bins of the 3D separation: the pair means $ED(r)$ and
+$EE(r)$ (as halotools `ed_3d`/`ee_3d`) and the correlation functions $\xi_{gg}(r)$, $\xi_{ED}(r)$ and
+$\xi_{EE}(r)$ (see [Estimator definitions](estimator_definitions.md#3d-alignment-box)). It needs 3D axis
+directions; the axis ratio and line of sight may be left out (see [Input](input.md#3d-alignment-box)):
+
+```python
+data_dict = {
+	"Position": np.array([]),
+	"Position_shape_sample": np.array([]),
+	"Axis_Direction": np.array([]),                  # (M, 3)
+	"Axis_Direction_density_sample": np.array([]),   # (N, 3), only for '++', 'EE' or 'all'
+}
+
+mi = MeasureIABox(data=data_dict, output_file_name="./outfile.hdf5", boxsize=205.0,
+				  separation_limits=[0.3, 30.0], num_bins_r=12)
+mi.measure_xi_3d(dataset_name="ds1", corr_type="all", num_jk=27, temp_file_path='./')
+```
+
+`corr_type` is one of `'gg'`, `'g+'` ($\xi_{ED}$), `'++'` ($\xi_{EE}$), `'both'` (`'g+'` and `'gg'`), `'ED'`,
+`'EE'` or `'all'`. The jackknife and its [edge correction](estimator_definitions.md#3d-statistics) work as for
+`measure_xi_w`. The box example notebook ends with a 3D measurement on a mock with 3D axes,
+`measureia.mocks.radial_alignment_box_mock_3d`.

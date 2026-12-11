@@ -156,6 +156,11 @@ radial-positive by construction.
     $[0,\pi]$, which leaves $\cos 2\phi$ alone but flips $\sin 2\phi$, so $e_\times$ would depend on an
     arbitrary input choice. Versions before this fix did exactly that; see the changelog.
 
+For the 3D statistics of `measure_xi_3d`, `Axis_Direction` is instead the 3D unit vector of the major axis,
+$(M, 3)$, and enters only as $(\hat a\cdot\hat r)^2$ and $(\hat a_i\cdot\hat a_j)^2$, so its sign does not
+matter there either. The axis ratio is not used (see
+[Estimator definitions](estimator_definitions.md#3d-alignment-box)).
+
 ### Lightcone (`MeasureIALightcone`)
 
 Shapes are given directly as the two **ellipticity/shear components** `e1` and `e2`. These must follow the

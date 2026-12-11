@@ -8,6 +8,34 @@ public API mean a major version bump.
 
 ## [Unreleased]
 
+### Added
+
+- **3D alignment in periodic boxes: `MeasureIABox.measure_xi_3d`.** Measures how 3D major axes align, in bins
+  of the 3D separation $r$ (whole spherical shells, no projection). The input is 3D axis directions, an
+  $(M, 3)$ `Axis_Direction`; the axis ratio `q` and the line of sight `LOS` are optional for it. `corr_type`
+  selects the pair means $ED(r)$ (`'ED'`) and $EE(r)$ (`'EE'`), the definitions of halotools `ed_3d`/`ee_3d`,
+  and the correlation functions $\xi_{gg}(r)$ (`'gg'`), $\xi_{ED}(r)$ (`'g+'`) and $\xi_{EE}(r)$ (`'++'`),
+  which divide the same pair sums by the analytic random pairs. `'both'` gives `'g+'` and `'gg'`, `'all'` all
+  five. $EE$ and $\xi_{EE}$ need 3D axes on the density sample (`Axis_Direction_density_sample`). Output is
+  written under a new `3d` group ([Output](output_structure.md#3d-alignment-measure_xi_3d)); the definitions
+  are on [Estimator definitions](estimator_definitions.md#3d-alignment-box).
+
+    The jackknife (`num_jk`) uses the box sub-boxes and union deletion, with brute, tree and multiprocessing
+    backends. With `jk_edge_correction=True` (the default) the realisations of the correlation functions get
+    the analytic random terms of the existing box correction: the exact $RR_k$, $RD_k$ and $SR_k$ for
+    $\xi_{gg}$, and a new $S_{ED}R_k$ for $\xi_{ED}$, minus the integral of $(\hat a\cdot\hat s)^2-1/3$ over
+    the part of each shell inside the removed sub-box
+    ([Estimator definitions](estimator_definitions.md#3d-statistics)). The pair means need no correction.
+
+    Validated against halotools `ed_3d`, `ee_3d` and `tpcf` to $\le6\times10^{-14}$ (weighted and
+    unweighted), against toy catalogues with a known answer, and, for $S_{ED}R_k$, against an explicit random
+    catalogue ([Validation](validation.md)). New classes `Measure3DBox` and `Measure3DBoxJackknife`, a new mock
+    `measureia.mocks.radial_alignment_box_mock_3d`, and `box_jk_analytic.analytic_ed_terms`.
+
+    With 3D axes the projected methods (`measure_xi_w`, `measure_xi_multipoles`,
+    `measure_galaxy_contributions`) raise a clear error, and `measure_xi_3d` raises with projected axes.
+    Nothing changes for projected input: every existing output is bit-identical.
+
 ## [0.7.0] - 2026-11-06
 
 ### Changed

@@ -161,7 +161,8 @@ information for different numbers of jackknife realisations (num_jk) for the sam
 
 ## Roadmap
 
-Recently completed: shape-shape (II) correlations - `w_++`, `w_xx` and the parity-odd `w_+x`, plus the (4,4)
+Recently completed: 3D alignment in periodic boxes (`measure_xi_3d`: ED, EE and the 3D correlation functions of
+3D major axes, with an edge-corrected jackknife, validated against halotools); shape-shape (II) correlations - `w_++`, `w_xx` and the parity-odd `w_+x`, plus the (4,4)
 multipole of `xi_++`, on both box and lightcone and validated against halotools and treecorr; the lightcone
 methods and their cross-code validation (against halotools, treecorr and corr_pc);
 multiprocessing support for the lightcone version; an optional responsivity factor for the shape calibration; NumPy 2
