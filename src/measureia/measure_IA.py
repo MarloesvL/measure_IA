@@ -7,14 +7,15 @@ from .measure_m_box import MeasureMultipolesBox
 from .measure_jackknife import MeasureJackknife
 from .measure_galaxy_box import MeasureGalaxyContributionsBox
 from .measure_3d_box import Measure3DBox
+from .measure_3d_box_jk import Measure3DBoxJackknife
 from .check_input import CheckInput
 from .measure_IA_base import (W_PRODUCTS, M_PRODUCTS, CORR_TYPES, SHAPE_SHAPE_CORR_TYPES, CORR_TYPES_3D,
-							  SHAPE_SHAPE_CORR_TYPES_3D)
+							  SHAPE_SHAPE_CORR_TYPES_3D, PRODUCTS_3D)
 from . import worker_pool
 
 
 class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, MeasureMBoxJackknife, MeasureJackknife,
-				   MeasureGalaxyContributionsBox, Measure3DBox, CheckInput):
+				   MeasureGalaxyContributionsBox, Measure3DBoxJackknife, Measure3DBox, CheckInput):
 	r"""Manages the IA correlation function measurement methods used in the MeasureIA package based on speed and input.
 	This class is used to call the methods that measure $w_{gg}$, $w_{g+}$ and multipoles for simulations in cartesian
 	coordinates. Depending on the input parameters, various correlations incl covariance estimates are measured for
@@ -610,9 +611,30 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 				"Input temp_file_path for faster computation. Do not want to save data temporarily? Input "
 				"temp_file_path=False.")
 
-		if num_jk > 0:
-			raise NotImplementedError(
-				"measure_xi_3d: the jackknife is not implemented yet (plans/3D_ALIGNMENT_PLAN.md, milestones 3-4).")
+		if num_jk > 0:  # include covariance
+			jk_group_name = f"{dataset_name}_jk{num_jk}"
+			if corr_type == "gg":  # DD-only pair counting, reads no shapes
+				if self.num_nodes > 1 and temp_storage:
+					self._count_pairs_xi_r_3d_box_jk_multiprocessing(
+						dataset_name, L, temp_file_path, masks=masks, jk_group_name=jk_group_name,
+						chunk_size=chunk_size, num_nodes=self.num_nodes)
+				elif temp_storage:
+					self._count_pairs_xi_r_3d_box_jk_tree(dataset_name, L, masks=masks, jk_group_name=jk_group_name)
+				else:
+					self._count_pairs_xi_r_3d_box_jk_brute(dataset_name, L, masks=masks, jk_group_name=jk_group_name)
+			elif self.num_nodes > 1 and temp_storage:
+				self._measure_xi_r_3d_box_jk_multiprocessing(
+					dataset_name, L, temp_file_path, masks=masks, jk_group_name=jk_group_name,
+					chunk_size=chunk_size, num_nodes=self.num_nodes)
+			elif temp_storage:
+				self._measure_xi_r_3d_box_jk_tree(dataset_name, L, masks=masks, jk_group_name=jk_group_name)
+			else:
+				self._measure_xi_r_3d_box_jk_brute(dataset_name, L, masks=masks, jk_group_name=jk_group_name)
+			if edge_correction:
+				self._apply_box_jk_edge_correction_3d(dataset_name, jk_group_name, L, corr_type, masks=masks)
+			self._combine_jackknife_information(dataset_name=dataset_name, jk_group_name=jk_group_name,
+												corr_group=PRODUCTS_3D[corr_type], num_box=num_jk)
+			return
 
 		if corr_type == "gg":  # DD-only pair counting, reads no shapes
 			if self.num_nodes > 1 and temp_storage:

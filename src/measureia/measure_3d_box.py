@@ -139,16 +139,28 @@ class Measure3DBox(MeasureIABase, ReadData):
 			return
 		return products
 
-	def _single_process_3d(self, shapes, backend, masks):
-		"""Prepare the masked samples and run the kernel in this process."""
+	def _prepare_3d(self, shapes, masks, L_subboxes=None):
+		"""The masked sample set; with ``L_subboxes`` also its jackknife sub-box labels. The jackknife path
+		indexes the masks directly (``require_full_masks``), as the other box jackknife backends do."""
+		jk = L_subboxes is not None
 		sample_set = pair_kernel.prepare_box_samples(
 			self.data, masks, self.Num_position, self.Num_shape,
-			shapes=shapes, ellipticity="distortion", base=self,
+			shapes=shapes, ellipticity="distortion", base=self, require_full_masks=jk,
 		)
+		if jk:
+			sample_set.jk_pos, sample_set.jk_shape = self._get_jackknife_region_indices(masks, L_subboxes)
 		print(f"There are {len(sample_set.pos_shape)} galaxies in the shape sample and {len(sample_set.pos)} "
 			  f"galaxies in the position sample.")
+		return sample_set
+
+	def _single_process_3d(self, shapes, backend, masks, L_subboxes=None):
+		"""Prepare the masked samples and run the kernel in this process (with the union-deletion jackknife
+		grids when ``L_subboxes`` is given)."""
+		sample_set = self._prepare_3d(shapes, masks, L_subboxes)
+		jk = L_subboxes is not None
 		return pair_kernel.accumulate(sample_set, pair_kernel.BoxR(self), base=self, shapes=shapes,
-									  chunk_axis="shape", chunk_size_outer=100, backend=backend)
+									  chunk_axis="shape", chunk_size_outer=100, backend=backend,
+									  jk=jk, num_box=L_subboxes ** 3 if jk else None)
 
 	def _batch_3d(self, i, shapes):
 		"""One batch of shape galaxies [i, i + chunk_size), read from shared memory; returns the kernel grids."""
@@ -160,6 +172,8 @@ class Measure3DBox(MeasureIABase, ReadData):
 			shared_data[name] = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
 			shms.append(shm)
 		axis = shared_data.get(f"axis3_{self.ID_shm}")
+		jk_shape = shared_data.get(f"jk_shape3_{self.ID_shm}")
+		jk = jk_shape is not None
 		sample_set = pair_kernel.SampleSet(
 			pos=shared_data[f"positions3_{self.ID_shm}"],
 			pos_shape=shared_data[f"positions_shape3_{self.ID_shm}"][i:i2],
@@ -168,33 +182,39 @@ class Measure3DBox(MeasureIABase, ReadData):
 			axis_direction=axis[i:i2] if axis is not None else None,
 			# the density-sample axes are position-aligned, so they are passed whole
 			axis_direction_pos=shared_data.get(f"axis3_pos_{self.ID_shm}"),
+			# jackknife labels: position-aligned whole, shape-aligned sliced like the shapes
+			jk_pos=shared_data.get(f"jk_pos3_{self.ID_shm}"),
+			jk_shape=jk_shape[i:i2] if jk else None,
 		)
 		grids = pair_kernel.accumulate(sample_set, pair_kernel.BoxR(self), base=self, shapes=shapes,
-									   chunk_axis="shape", chunk_size_outer=100, pos_tree=self.pos_tree)
+									   chunk_axis="shape", chunk_size_outer=100, pos_tree=self.pos_tree,
+									   jk=jk, num_box=self.num_box_3d if jk else None)
 		for shm in shms:
 			shm.close()
-		return grids.DD, grids.ED_D, grids.EE
+		# the grids are the kernel's own arrays, not views of the shared buffers
+		return grids.DD, grids.ED_D, grids.EE, grids.DD_jk, grids.ED_D_jk, grids.EE_jk
 
-	def _multiprocessing_3d(self, shapes, dataset_name, temp_file_path, masks, chunk_size, num_nodes, batch):
+	def _multiprocessing_3d(self, shapes, dataset_name, temp_file_path, masks, chunk_size, num_nodes, batch,
+							L_subboxes=None):
 		"""Prepare the samples, share them with ``num_nodes`` workers running ``batch`` over shape-sample
-		chunks, and sum their grids. ``self.data`` is parked in a temporary HDF5 file while the workers run,
-		as in the other box backends, so it is not pickled into every task."""
-		sample_set = pair_kernel.prepare_box_samples(
-			self.data, masks, self.Num_position, self.Num_shape,
-			shapes=shapes, ellipticity="distortion", base=self,
-		)
+		chunks, and sum their grids (with the jackknife grids when ``L_subboxes`` is given). ``self.data`` is
+		parked in a temporary HDF5 file while the workers run, as in the other box backends, so it is not
+		pickled into every task."""
+		sample_set = self._prepare_3d(shapes, masks, L_subboxes)
+		jk = L_subboxes is not None
+		self.num_box_3d = L_subboxes ** 3 if jk else None
 		self.Num_position_masked = len(sample_set.pos)
 		self.Num_shape_masked = len(sample_set.pos_shape)
-		print(f"There are {self.Num_shape_masked} galaxies in the shape sample and {self.Num_position_masked} "
-			  f"galaxies in the position sample.")
 		self.pos_tree = KDTree(pair_kernel.BoxR(self).tree_coords(sample_set.pos, None), boxsize=self.boxsize)
 		self.chunk_size = chunk_size
 		indices = np.arange(0, self.Num_shape_masked, chunk_size)
 		if len(indices) == 0:  # empty (masked) shape sample: nothing to count
 			nr = self.num_bins_r
 			mode_ed, mode_ee = pair_kernel.mode_3d(shapes)
+			jk_grid = (lambda on: np.zeros((self.num_box_3d, nr, 1)) if (jk and on) else None)
 			return pair_kernel.Grids(DD=np.zeros((nr, 1)), ED_D=np.zeros((nr, 1)) if mode_ed else None,
-									 EE=np.zeros((nr, 1)) if mode_ee else None)
+									 EE=np.zeros((nr, 1)) if mode_ee else None, DD_jk=jk_grid(True),
+									 ED_D_jk=jk_grid(mode_ed), EE_jk=jk_grid(mode_ee))
 
 		figname_dataset_name = dataset_name.replace("/", "_").replace(".", "p")
 		temp_name = f"r3d_{self.simname}_temp_data_{figname_dataset_name}"
@@ -222,6 +242,9 @@ class Measure3DBox(MeasureIABase, ReadData):
 			shared_data[f"axis3_{self.ID_shm}"] = sample_set.axis_direction
 		if sample_set.axis_direction_pos is not None:
 			shared_data[f"axis3_pos_{self.ID_shm}"] = sample_set.axis_direction_pos
+		if jk:
+			shared_data[f"jk_pos3_{self.ID_shm}"] = np.asarray(sample_set.jk_pos)
+			shared_data[f"jk_shape3_{self.ID_shm}"] = np.asarray(sample_set.jk_shape)
 		shm_blocks = []
 		try:
 			for k in shared_data.keys():
@@ -255,10 +278,11 @@ class Measure3DBox(MeasureIABase, ReadData):
 					masks[k] = temp_data.read_cat(f"mask_{k}")
 				os.remove(temp_path)
 
-		DD = sum(res[0] for res in result)
-		ED_D = sum(res[1] for res in result) if result[0][1] is not None else None
-		EE = sum(res[2] for res in result) if result[0][2] is not None else None
-		return pair_kernel.Grids(DD=DD, ED_D=ED_D, EE=EE)
+		def total(j):
+			return sum(res[j] for res in result) if result[0][j] is not None else None
+
+		return pair_kernel.Grids(DD=total(0), ED_D=total(1), EE=total(2), DD_jk=total(3), ED_D_jk=total(4),
+								 EE_jk=total(5))
 
 	# ------------------------------------------------------------------ shape statistics
 

@@ -12,11 +12,11 @@ and the option validation of ``MeasureIABox.measure_xi_3d``, before any counting
 - One object holds one kind of axes: the projected methods refuse 3D axes, and
   measure_xi_3d refuses projected ones.
 - measure_xi_3d validates corr_type (D7), density-sample shapes, num_jk and
-  jk_edge_correction up front. (With num_jk > 0 it then raises NotImplementedError
-  until the jackknife milestones M3-M4 land.)
+  jk_edge_correction up front.
 """
 
 import math
+import h5py
 import numpy as np
 import pytest
 
@@ -245,18 +245,21 @@ class TestMeasureXi3DOptions:
         """r_max beyond half the box: refused for the RR-normalised jackknife (edge-corrected),
         fine for the pair means, which have no randoms to correct."""
         obj = _obj(_box3d_catalog(), tmp_path, separation_limits=[0.1, 150.0])
-        with pytest.raises(ValueError, match="half"):
-            obj.measure_xi_3d("d", "gg", num_jk=8, temp_file_path=False)
-        with pytest.raises(NotImplementedError):
+        with pytest.warns(UserWarning, match="maximum separation exceeds"):
+            with pytest.raises(ValueError, match="half"):
+                obj.measure_xi_3d("d", "gg", num_jk=8, temp_file_path=False)
+        with pytest.warns(UserWarning, match="maximum separation exceeds"):
             obj.measure_xi_3d("d", "ED", num_jk=8, temp_file_path=False)
-        with pytest.raises(NotImplementedError):
+        with pytest.warns(UserWarning, match="maximum separation exceeds"):
             obj.measure_xi_3d("d", "gg", num_jk=8, jk_edge_correction=False, temp_file_path=False)
 
     @pytest.mark.parametrize("corr_type", CORR_TYPES_3D)
-    def test_valid_options_reach_the_not_yet_implemented_jackknife(self, tmp_path, corr_type):
+    def test_valid_options_run_with_jackknife(self, tmp_path, corr_type):
         obj = _obj(_box3d_catalog(density_shapes=True), tmp_path)
-        with pytest.raises(NotImplementedError, match="milestones 3-4"):
-            obj.measure_xi_3d("d", corr_type, num_jk=8, temp_file_path=False)
+        obj.measure_xi_3d("d", corr_type, num_jk=8, temp_file_path=False)
+        with h5py.File(tmp_path / "o.hdf5", "r") as f:
+            for group in PRODUCTS_3D[corr_type]:
+                assert f"{group}/d_jackknife_cov_8" in f
 
     def test_temp_file_path_none_raises_like_the_other_methods(self, tmp_path):
         with pytest.raises(ValueError, match="temp_file_path"):
