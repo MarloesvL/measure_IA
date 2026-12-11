@@ -3,7 +3,8 @@
 MeasureIA has two entry points, which expect different input dictionaries:
 
 - **`MeasureIABox`** — for periodic simulation boxes, using Cartesian positions and projected shapes
-  (axis direction + axis ratio). See [Box input](#box-input) below.
+  (axis direction + axis ratio). See [Box input](#box-input) below. For the 3D alignment statistics the
+  shapes are 3D axis directions instead; see [3D alignment (box)](#3d-alignment-box).
 - **`MeasureIALightcone`** — for lightcone data, using sky coordinates and ellipticity/shear components,
   together with a random catalogue. See [Lightcone input](#lightcone-input) below.
 
@@ -142,6 +143,35 @@ before any pair counting, so a missing key costs seconds rather than a full meas
 Putting the same catalogue in both sample slots gives the II auto-correlation, and putting two different
 catalogues in gives a genuine cross correlation. Both are supported, and the overlap between the samples is
 measured from the coordinates rather than assumed, so no extra bookkeeping is needed either way.
+
+## 3D alignment (box)
+
+`measure_xi_3d` (see [Estimator definitions](estimator_definitions.md#3d-alignment-box)) uses the 3D major axes
+instead of projected shapes. The box data dictionary is the same, with three differences:
+
+```python
+data_dict = {
+	"Position": np.array([]),
+	"Position_shape_sample": np.array([]),
+	"Axis_Direction": np.array([]),        # (M, 3): 3D major-axis direction of each shape object
+	"weight": np.array([]),                 # optional
+	"weight_shape_sample": np.array([]),    # optional
+	# only for corr_type '++', 'EE' or 'all':
+	"Axis_Direction_density_sample": np.array([]),   # (N, 3), rows as in 'Position'
+}
+```
+
+- 'Axis_Direction' has **three** columns, the $x,y,z$ components of the major axis (for example the eigenvector
+  of the largest eigenvalue of an inertia tensor). It is normalised internally, and its sign does not matter.
+- 'q' and 'LOS' are **optional**: the 3D statistics use only axis directions, and every separation is 3D. If they
+  are given, they are still checked.
+- For the shape-shape statistics the density sample needs 3D axes too, in 'Axis_Direction_density_sample';
+  'q_density_sample' is optional.
+
+The shape of 'Axis_Direction' decides what the object can measure. With $(M, 3)$ axes, the projected methods
+(`measure_xi_w`, `measure_xi_multipoles`, `measure_galaxy_contributions`) raise; with $(M, 2)$ axes,
+`measure_xi_3d` raises. To measure both from one catalogue, create one object for each. `measure_xi_3d` is box
+only.
 
 ## Custom key names
 

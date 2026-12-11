@@ -37,6 +37,9 @@ supporting classes.
 
 Recently completed:
 
+- 3D alignment in periodic boxes (`measure_xi_3d`): the pair means $ED(r)$, $EE(r)$ and the correlation
+  functions $\xi_{gg}(r)$, $\xi_{ED}(r)$, $\xi_{EE}(r)$ of 3D major axes, with an edge-corrected jackknife,
+  validated against halotools
 - Shape–shape (II) correlations: `w_++`, `w_xx` and the parity-odd `w_+x`, plus the (4,4) multipole
   of `xi_++`, on box and lightcone, validated against halotools and treecorr
 - Lightcone methods & cross-code validation (against halotools, treecorr and corr_pc)

@@ -24,6 +24,7 @@ sys.path.insert(0, _VALIDATION_DIR)
 
 import run_box_halotools as box_halotools
 import run_box_shape_shape_halotools as box_shape_shape
+import run_box_3d_halotools as box_3d
 import run_box_cov_bridge as box_cov_bridge
 import run_box_corrpc_cov as box_corrpc_cov
 import run_box_multipoles_corrpc as box_multipoles
@@ -36,10 +37,11 @@ import run_lightcone_shape_shape_treecorr as lc_shape_shape
 import run_lightcone_treecorr_cov as lc_treecorr_cov
 import run_plane_parallel as plane_parallel
 from measureia.mocks import (radial_alignment_box_mock, responsivity,
-                             radial_alignment_lightcone_mock)
+                             radial_alignment_lightcone_mock, radial_alignment_box_mock_3d)
 
 _BOX_REF = box_halotools.REFERENCE_FILE
 _BOX_SS_REF = box_shape_shape.REFERENCE_FILE
+_BOX_3D_REF = box_3d.REFERENCE_FILE
 _LC_REF = lc_treecorr.REFERENCE_FILE
 _LC_SS_REF = lc_shape_shape.REFERENCE_FILE
 
@@ -214,6 +216,62 @@ class TestBoxShapeShapeAgainstHalotools:
         w_pp = np.abs(box_shape_shape_results["w_plus_plus"])
         w_px = np.abs(box_shape_shape_results["w_plus_cross"])
         assert np.max(w_px) < 0.25 * np.max(w_pp)
+
+
+requires_box_3d_reference = pytest.mark.skipif(
+    not os.path.exists(_BOX_3D_REF),
+    reason="no committed halotools 3D reference outputs; run "
+           "validation/run_box_3d_halotools.py with halotools installed first",
+)
+
+
+@pytest.fixture(scope="module")
+def box_3d_results(tmp_path_factory):
+    """measureia measure_xi_3d on the 3D validation mock, unweighted and weighted."""
+    mock = radial_alignment_box_mock_3d(density_shapes=True)
+    tmp = tmp_path_factory.mktemp("validation")
+    return {weighted: box_3d.run_measureia(mock, str(tmp / f"box_3d_{weighted}.hdf5"), weighted=weighted)
+            for weighted in (False, True)}
+
+
+@requires_box_3d_reference
+class TestBox3DAgainstHalotools:
+    """measure_xi_3d against halotools ed_3d / ee_3d / tpcf. The definitions are identical (no
+    responsivity or other conversion factor), so the agreement is to float precision."""
+
+    def test_reference_binning_matches(self):
+        with h5py.File(_BOX_3D_REF, "r") as f:
+            np.testing.assert_allclose(f["r_bins"][:], box_3d.r_bins(), rtol=1e-12)
+
+    @pytest.mark.parametrize("weighted,prefix", [(False, ""), (True, "weighted_")])
+    @pytest.mark.parametrize("key", ["ED", "EE"])
+    def test_pair_means_match_halotools(self, box_3d_results, weighted, prefix, key):
+        with h5py.File(_BOX_3D_REF, "r") as f:
+            ref = f[prefix + key][:]
+        np.testing.assert_allclose(box_3d_results[weighted][key], ref, rtol=1e-10, atol=1e-13)
+
+    def test_xi_gg_matches_halotools(self, box_3d_results):
+        with h5py.File(_BOX_3D_REF, "r") as f:
+            ref = f["xi_gg"][:]
+        np.testing.assert_allclose(box_3d_results[False]["xi_gg"], ref, rtol=1e-10, atol=1e-12)
+
+    def test_weights_change_the_result(self, box_3d_results):
+        """Otherwise the weighted comparison would not test the weights."""
+        for key in ("ED", "EE"):
+            assert np.max(np.abs(box_3d_results[True][key] - box_3d_results[False][key])) > 1e-3
+
+    def test_signal_is_non_null(self, box_3d_results):
+        """Radially aligned satellites: a clearly positive ED and EE on one-halo scales."""
+        res = box_3d_results[False]
+        one_halo = (res["r"] > 0.5) & (res["r"] < 2.0)   # EE falls off faster than ED
+        assert np.all(res["ED"][one_halo] > 0.05)
+        assert np.all(res["EE"][one_halo] > 0.05)
+        assert res["xi_gg"][0] > 10.0
+
+    def test_xi_ed_is_ed_times_one_plus_xi_gg(self, box_3d_results):
+        res = box_3d_results[False]
+        np.testing.assert_allclose(res["xi_ED"], res["ED"] * (1 + res["xi_gg"]), rtol=1e-12, atol=1e-14)
+        np.testing.assert_allclose(res["xi_EE"], res["EE"] * (1 + res["xi_gg"]), rtol=1e-12, atol=1e-14)
 
 
 class TestShapeShapeOrientationSignInvariance:
@@ -1110,6 +1168,27 @@ class TestMockCatalogue:
             [825592.8323787726, 734008.7125466282, -39.8313510979187, 1430.6731584753884],
             rtol=1e-12,
         )
+
+    def test_3d_mock_fingerprint(self):
+        """Guards the 3D reference file against generator changes. The positions are those of
+        radial_alignment_box_mock (same seed and draw order)."""
+        mock = radial_alignment_box_mock_3d(density_shapes=True)
+        fingerprint = np.array([
+            mock["Position"].sum(),
+            mock["Position_shape_sample"].sum(),
+            mock["Axis_Direction"].sum(),
+            mock["Axis_Direction_density_sample"].sum(),
+        ])
+        np.testing.assert_allclose(
+            fingerprint,
+            [825592.8323787726, 734008.7125466282, -22.367872249585453, -27.069130981189012],
+            rtol=1e-12,
+        )
+        np.testing.assert_allclose(np.linalg.norm(mock["Axis_Direction"], axis=1), 1.0, rtol=1e-12)
+
+    def test_3d_mock_leaves_the_2d_mock_unchanged(self):
+        """The 3D mock is a separate function; the default projected mock is untouched."""
+        self.test_mock_fingerprint()
 
     def test_signal_is_non_null(self, box_measureia_results):
         """w_g+ and w_gg must be clearly non-zero on small scales, otherwise

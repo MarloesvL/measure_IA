@@ -93,6 +93,29 @@ M_PRODUCTS = {
 			("xi_plus_plus", "multipoles_plus_plus", 4)],
 }
 
+#: Correlation types of the 3D statistics (``MeasureIABox.measure_xi_3d``), kept apart from
+#: ``CORR_TYPES`` so the projected methods accept exactly what they did before. The
+#: RR-normalised ones reuse the projected names: 'gg' is xi_gg(r) = DD/RR - 1, 'g+' is
+#: xi_ED = S_ED/RR, '++' is xi_EE = S_EE/RR, and 'both' is gg + g+. 'ED' and 'EE' are the
+#: pair-weighted means S_ED/DD and S_EE/DD (halotools ed_3d / ee_3d). 'all' is all five.
+#: Here 'g+' is an *orientation* statistic, (a.r)^2 - 1/3 with unit 3D axes: it has no
+#: ellipticity amplitude and no responsivity, unlike the projected g+.
+CORR_TYPES_3D = ("gg", "g+", "++", "both", "ED", "EE", "all")
+#: The subset that needs shapes on the density sample as well.
+SHAPE_SHAPE_CORR_TYPES_3D = ("++", "EE", "all")
+#: Output groups (under the snapshot group) that each 3D corr_type writes. The statistic is
+#: already a function of r alone, so each group holds the final vector, its jackknife
+#: realisations and, with num_jk > 0, the combined mean / jackknife errors / covariance.
+PRODUCTS_3D = {
+	"gg": ["3d/xi_gg"],
+	"g+": ["3d/xi_g_plus"],
+	"++": ["3d/xi_plus_plus"],
+	"both": ["3d/xi_g_plus", "3d/xi_gg"],
+	"ED": ["3d/ED"],
+	"EE": ["3d/EE"],
+	"all": ["3d/xi_gg", "3d/xi_g_plus", "3d/xi_plus_plus", "3d/ED", "3d/EE"],
+}
+
 
 def count_overlap(positions_a, positions_b):
 	"""Number of rows present in both coordinate arrays, matched exactly.

@@ -16,6 +16,11 @@ Structure:
       pair contributes the products ``e_+ e_+``, ``e_x e_x`` and the symmetrised
       ``e_+ e_x`` into ``Splus_Splus`` / ``Scross_Scross`` / ``Splus_Scross``. ``shapes=True``
       is unchanged by it, bit for bit.
+    - 3D alignment (``shapes="3d"`` / ``"3d_both"``, box only, with the ``BoxR`` binning):
+      each pair contributes ``(a.r)^2 - 1/3`` (ED) and, with ``"3d_both"``, also
+      ``(a_1.a_2)^2 - 1/3`` (EE), for unit 3D major axes ``a`` and the unit 3D separation
+      ``r``, into ``ED_D`` / ``EE`` (and their jackknife twins). No ellipticity, no
+      responsivity. The projected branches are off in these modes.
     - ``accumulate`` — the pair loop. ``chunk_axis="shape"`` runs the box order (outer loop
       over shape chunks, positions queried per chunk); ``chunk_axis="position"`` runs the
       lightcone order (outer loop over position chunks, shapes queried). Backends ``"tree"``
@@ -79,6 +84,10 @@ class SampleSet:
     # Lightcone: ``e_pos`` (N,2) = (e1,e2) pre-scaled by 1/(2R).
     axis_direction_pos: Optional[np.ndarray] = None
     e_pos: Optional[np.ndarray] = None
+    # 3D alignment modes (``shapes="3d"``/``"3d_both"``): ``axis_direction`` is then the (M,3)
+    # unit 3D major axis and ``axis_direction_pos`` the (N,3) one of the density sample (EE
+    # only); ``e``/``e_pos`` stay None, and ``LOS_ind``/``not_LOS`` are None when the data
+    # carries no line of sight.
 
 
 @dataclass
@@ -118,6 +127,13 @@ class Grids:
     gal_jk_patches: Optional[np.ndarray] = None
     DD_gal_jk_values: Optional[np.ndarray] = None
     Splus_D_gal_jk_values: Optional[np.ndarray] = None
+    # 3D alignment (``shapes="3d"``/``"3d_both"``), None otherwise: the pair sums of
+    # (a.r)^2 - 1/3 (ED) and (a_1.a_2)^2 - 1/3 (EE), with union-deletion jackknife twins.
+    # Unlike S+D there is no responsivity, so the full and _jk grids hold the same raw sums.
+    ED_D: Optional[np.ndarray] = None
+    EE: Optional[np.ndarray] = None
+    ED_D_jk: Optional[np.ndarray] = None
+    EE_jk: Optional[np.ndarray] = None
 
 
 def shape_mode(shapes):
@@ -128,11 +144,31 @@ def shape_mode(shapes):
     shape-shape grids are accumulated alongside the ordinary S+D ones, in the same pass.
     """
     if isinstance(shapes, str):
+        if shapes in SHAPES_3D:
+            # the 3D modes switch the projected branches off; see ``mode_3d``
+            return False, False
         if shapes != "both":
             raise ValueError(
-                f"pair_kernel: shapes must be True, False or 'both'; got {shapes!r}.")
+                f"pair_kernel: shapes must be True, False or 'both' (projected), or '3d' / '3d_both' "
+                f"(3D alignment); got {shapes!r}.")
         return True, True
     return bool(shapes), False
+
+
+#: ``shapes`` values of the 3D alignment modes: "3d" accumulates ED, "3d_both" ED and EE.
+SHAPES_3D = ("3d", "3d_both")
+
+
+def mode_3d(shapes):
+    """Normalise the ``shapes`` argument to ``(want_ED, want_EE)`` for the 3D modes.
+
+    ``"3d"`` gives ``(True, False)`` and ``"3d_both"`` gives ``(True, True)``; every other
+    value (the projected modes) gives ``(False, False)``. EE implies ED: it needs the same
+    shape-sample axes, and the extra product costs almost nothing in the same pass.
+    """
+    if isinstance(shapes, str) and shapes in SHAPES_3D:
+        return True, shapes == "3d_both"
+    return False, False
 
 
 def prepare_box_samples(data, masks, Num_position, Num_shape, *, shapes, ellipticity, base,
@@ -169,6 +205,9 @@ def prepare_box_samples(data, masks, Num_position, Num_shape, *, shapes, ellipti
         ``"both"`` additionally reads the *density* sample's shapes from
         ``Axis_Direction_density_sample`` / ``q_density_sample`` and fills
         ``axis_direction_pos`` / ``e_pos``, for the shape-shape correlation.
+        ``"3d"`` reads the (M,3) ``Axis_Direction`` and fills ``axis_direction`` with unit 3D
+        major axes (no ``q``, no ``e``); ``"3d_both"`` also reads the (N,3)
+        ``Axis_Direction_density_sample`` into ``axis_direction_pos``, for EE.
     ellipticity : str
         'distortion' or 'ellipticity'; see ``MeasureIABase.get_ellipticity``.
     base : object
@@ -179,8 +218,10 @@ def prepare_box_samples(data, masks, Num_position, Num_shape, *, shapes, ellipti
     -------
     SampleSet
     """
+    ed, ee = mode_3d(shapes)
     shapes, shape_shape = shape_mode(shapes)
     axis_direction_pos_v = q_pos = None
+    axis3_v = axis3_pos_v = None
     if masks is None:
         positions = data["Position"]
         positions_shape_sample = data["Position_shape_sample"]
@@ -191,6 +232,10 @@ def prepare_box_samples(data, masks, Num_position, Num_shape, *, shapes, ellipti
         if shape_shape:
             axis_direction_pos_v = data["Axis_Direction_density_sample"]
             q_pos = data["q_density_sample"]
+        if ed:
+            axis3_v = data["Axis_Direction"]
+        if ee:
+            axis3_pos_v = data["Axis_Direction_density_sample"]
     else:
         if require_full_masks:
             pos_mask = masks["Position"]
@@ -225,6 +270,16 @@ def prepare_box_samples(data, masks, Num_position, Num_shape, *, shapes, ellipti
             axis_direction_pos_v = data["Axis_Direction_density_sample"][
                 masks.get("Axis_Direction_density_sample", pos_mask)]
             q_pos = data["q_density_sample"][masks.get("q_density_sample", pos_mask)]
+        if ed:
+            # same mask conventions as the projected axes, without q (the 3D statistics use none)
+            if require_full_masks:
+                axis3_mask = masks["Axis_Direction"]
+            else:
+                axis3_mask = masks.get("Axis_Direction", shape_mask)
+            axis3_v = data["Axis_Direction"][axis3_mask]
+        if ee:
+            axis3_pos_v = data["Axis_Direction_density_sample"][
+                masks.get("Axis_Direction_density_sample", pos_mask)]
 
     def _unit_axis_and_e(axis_v, q_v):
         axis_len = np.sqrt(np.sum(axis_v ** 2, axis=1))
@@ -245,9 +300,16 @@ def prepare_box_samples(data, masks, Num_position, Num_shape, *, shapes, ellipti
         axis_direction, e = _unit_axis_and_e(axis_direction_v, q)
     if shape_shape:
         axis_direction_pos, e_pos = _unit_axis_and_e(axis_direction_pos_v, q_pos)
+    if ed:
+        axis_direction = axis3_v / np.linalg.norm(axis3_v, axis=1)[:, None]
+    if ee:
+        axis_direction_pos = axis3_pos_v / np.linalg.norm(axis3_pos_v, axis=1)[:, None]
 
-    LOS_ind = data["LOS"]
-    not_LOS = np.array([0, 1, 2])[np.isin([0, 1, 2], LOS_ind, invert=True)]
+    # A catalogue with 3D axes need not carry a line of sight (the 3D statistics use none);
+    # every projected catalogue does, as the input checks enforce.
+    LOS_ind = data.get("LOS")
+    not_LOS = (np.array([0, 1, 2])[np.isin([0, 1, 2], LOS_ind, invert=True)]
+               if LOS_ind is not None else None)
 
     # The analytic RR normalisation, after masking. The pair counts are weighted, so RR is
     # built from the samples' weight sums rather than their sizes, and the self-pairs are
@@ -323,6 +385,8 @@ def prepare_lightcone_samples(data, masks, *, shapes, cosmology, over_h,
     -------
     SampleSet
     """
+    if mode_3d(shapes)[0]:
+        raise ValueError("pair_kernel: the 3D alignment modes ('3d', '3d_both') are box-only.")
     shapes, shape_shape = shape_mode(shapes)
     e1_pos = e2_pos = None
     if masks is None:
@@ -632,6 +696,54 @@ class BoxRMuR:
         if np.any(ind_r == self.num_bins_r):
             ind_r[ind_r >= self.num_bins_r] -= 1
         return mask, ind_r, ind_mu_r, projected_sep, projected_len
+
+
+class BoxR:
+    """3D separation shells for a periodic Cartesian box (3D alignment statistics).
+
+    Bins pairs in the full 3D separation ``r`` only; there is no line of sight. The second
+    grid axis is a single dummy bin (``num_bins_pi = 1``) so the grids keep the
+    ``(num_bins_r, num_bins_pi)`` layout of ``Grids`` and the jackknife machinery.
+
+    Not a ``BoxRMuR`` with one mu bin: that window also requires
+    ``projected_len > rp_cut``, which with ``rp_cut = 0`` still drops pairs lying exactly
+    along the line-of-sight axis. Same clamp convention as the other box binnings (an index
+    landing on ``num_bins_r`` folds into the last bin).
+    """
+
+    def __init__(self, base):
+        self.r_min = base.r_min
+        self.r_max = base.r_max
+        self.r_bins = base.r_bins
+        self.num_bins_r = base.num_bins_r
+        self.num_bins_pi = 1
+        self.r_transform, self.sub_box_len_r = separation_bin_scale(base)
+        self.query_r_max = base.r_max
+
+    def tree_coords(self, coords, not_LOS):
+        """The full 3D positions (``not_LOS`` is ignored; it may be None)."""
+        return coords
+
+    def bin_pairs(self, separation, not_LOS, LOS_ind):
+        """Bin one shape galaxy's separations to its candidate position neighbours.
+
+        Returns ``(mask, ind_r, ind_pi, separation, separation_len)``: the window
+        ``r_bins[0] <= |s| < r_bins[-1]``, the r-bin indices and all-zero second-axis
+        indices of the surviving pairs, and the full 3D separations and their lengths
+        (for *all* K candidates, like the other binnings' last two outputs), which the 3D
+        alignment branch uses for the unit separation. ``not_LOS``/``LOS_ind`` are ignored.
+        """
+        separation_len = np.sqrt(np.sum(separation ** 2, axis=1))
+        mask = (separation_len >= self.r_bins[0]) * (separation_len < self.r_bins[-1])
+        ind_r = np.floor(
+            self.r_transform(separation_len[mask]) / self.sub_box_len_r
+            - self.r_transform(self.r_bins[0]) / self.sub_box_len_r
+        )
+        ind_r = np.array(ind_r, dtype=int)
+        if np.any(ind_r == self.num_bins_r):
+            ind_r[ind_r >= self.num_bins_r] -= 1
+        ind_pi = np.zeros(len(ind_r), dtype=int)
+        return mask, ind_r, ind_pi, separation, separation_len
 
 
 class SkyRpPi:
@@ -1038,6 +1150,14 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
     guarantee of REFACTOR_PLAN.md section 4 still holds and normal measurements pay
     nothing beyond one branch test per shape galaxy.
 
+    ``shapes="3d"`` / ``"3d_both"`` (box only, with the ``BoxR`` binning) accumulates the 3D
+    alignment sums instead of the projected ones: per pair, ``(a.r)^2 - 1/3`` into ``ED_D``
+    and, for ``"3d_both"``, ``(a_1.a_2)^2 - 1/3`` into ``EE``, weighted by the pair weight
+    like ``DD``, with unit 3D major axes ``a`` and the unit 3D separation ``r`` (the sign of
+    either cancels in the square). ``jk=True`` adds the union-deletion twins ``ED_D_jk`` /
+    ``EE_jk`` exactly as for ``DD_jk``. There is no responsivity, so ``R``/``R_pos`` are not
+    used. ``per_galaxy`` is not supported in these modes.
+
     ``pos_tree`` may be a prebuilt ``KDTree`` over ``sample_set.pos[:, not_LOS]``
     (tree backend only). The multiprocessing path passes the tree it built once in
     the parent process (shared to every worker) rather than rebuilding it per
@@ -1048,7 +1168,11 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
         raise NotImplementedError(
             f"pair_kernel.accumulate: unknown backend {backend!r} (expected 'tree' or 'brute')."
         )
+    want_ed, want_ee = mode_3d(shapes)
     if chunk_axis == "position":
+        if want_ed:
+            raise NotImplementedError(
+                "pair_kernel.accumulate: the 3D alignment modes ('3d', '3d_both') are box-only.")
         if not isinstance(binning, (SkyRpPi, SkyRMuR)):
             raise NotImplementedError(
                 "pair_kernel.accumulate: chunk_axis='position' (lightcone) requires a "
@@ -1070,11 +1194,22 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
             "pair_kernel.accumulate: only chunk_axis='shape' (box) and "
             "chunk_axis='position' (lightcone) are implemented."
         )
-    if not isinstance(binning, (BoxRpPi, BoxRMuR)):
+    if not isinstance(binning, (BoxRpPi, BoxRMuR, BoxR)):
         raise NotImplementedError(
-            "pair_kernel.accumulate: only BoxRpPi / BoxRMuR binnings are implemented "
+            "pair_kernel.accumulate: only BoxRpPi / BoxRMuR / BoxR binnings are implemented "
             "for the box (chunk_axis='shape') path."
         )
+    # BoxR hands back full 3D separations where the projected branches expect 2D ones, so
+    # it pairs with the 3D modes (or DD-only counting) and nothing else -- and vice versa.
+    if isinstance(binning, BoxR) and not (want_ed or shape_mode(shapes) == (False, False)):
+        raise ValueError(
+            "pair_kernel.accumulate: the BoxR binning supports shapes=False, '3d' or '3d_both' only.")
+    if want_ed and not isinstance(binning, BoxR):
+        raise ValueError(
+            "pair_kernel.accumulate: the 3D alignment modes ('3d', '3d_both') need the BoxR binning.")
+    if want_ed and per_galaxy:
+        raise NotImplementedError(
+            "pair_kernel.accumulate: per_galaxy is not supported in the 3D alignment modes.")
     if backend == "brute" and pos_tree is not None:
         raise ValueError(
             "pair_kernel.accumulate: pos_tree is meaningless with backend='brute' "
@@ -1135,6 +1270,12 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
     Splus_Splus_jk, Scross_Scross_jk, Splus_Scross_jk = (
         _pp_grid_jk(), _pp_grid_jk(), _pp_grid_jk())
 
+    grid_shape = (binning.num_bins_r, binning.num_bins_pi)
+    ED_D = np.zeros(grid_shape) if want_ed else None
+    EE = np.zeros(grid_shape) if want_ee else None
+    ED_D_jk = np.zeros((num_box,) + grid_shape) if (jk and want_ed) else None
+    EE_jk = np.zeros((num_box,) + grid_shape) if (jk and want_ee) else None
+
     DD_gal = Splus_D_gal = DD_gal_jk = Splus_D_gal_jk = None
     if per_galaxy:
         num_gal = len(sample_set.pos_shape)
@@ -1192,6 +1333,8 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
         if shapes:
             axis_direction_i = sample_set.axis_direction[sel]
             e_i = sample_set.e[sel]
+        if want_ed:
+            axis3_i = sample_set.axis_direction[sel]
         if jk:
             jk_shape_i = sample_set.jk_shape[sel]
         if backend == "brute":
@@ -1268,6 +1411,18 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
                     np.add.at(Splus_Splus, (ind_r, ind_pi), w_pp * pp / resp_pp)
                     np.add.at(Scross_Scross, (ind_r, ind_pi), w_pp * xx / resp_pp)
                     np.add.at(Splus_Scross, (ind_r, ind_pi), w_pp * px / resp_pp)
+                if want_ed:
+                    # BoxR returns the full 3D separations and their lengths here, and its
+                    # window starts at r_bins[0] > 0, so the division is safe on the mask.
+                    w_3d = weight[ind_rbin_i[n]][mask] * weight_shape_i[n]
+                    a_i = axis3_i[n]
+                    cos_ed = (projected_sep[mask] @ a_i) / proj_len[mask]
+                    p_ed = cos_ed ** 2 - 1.0 / 3.0
+                    np.add.at(ED_D, (ind_r, ind_pi), w_3d * p_ed)
+                    if want_ee:
+                        a_j = sample_set.axis_direction_pos[ind_rbin_i[n]][mask]
+                        p_ee = (a_j @ a_i) ** 2 - 1.0 / 3.0
+                        np.add.at(EE, (ind_r, ind_pi), w_3d * p_ee)
                 np.add.at(DD, (ind_r, ind_pi), weight[ind_rbin_i[n]][mask] * weight_shape_i[n])
 
                 if jk:
@@ -1291,6 +1446,16 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
                         for grid, prod in ((Splus_Splus_jk, pp),
                                            (Scross_Scross_jk, xx),
                                            (Splus_Scross_jk, px)):
+                            contrib = w_pairs * prod
+                            np.add.at(grid, (shape_patch, ind_r, ind_pi), contrib)
+                            np.add.at(grid,
+                                      (pos_patches[pos_diff], ind_r[pos_diff], ind_pi[pos_diff]),
+                                      contrib[pos_diff])
+                    if want_ed:
+                        # same union deletion as DD_jk; raw sums (no responsivity to defer)
+                        for grid, prod in ((ED_D_jk, p_ed), (EE_jk, p_ee if want_ee else None)):
+                            if grid is None:
+                                continue
                             contrib = w_pairs * prod
                             np.add.at(grid, (shape_patch, ind_r, ind_pi), contrib)
                             np.add.at(grid,
@@ -1373,7 +1538,8 @@ def accumulate(sample_set, binning, *, base, R=None, R_pos=None, shapes=True,
                  DD_gal_jk=DD_gal_jk, Splus_D_gal_jk=Splus_D_gal_jk,
                  gal_jk_patches=gal_jk_patches,
                  DD_gal_jk_values=DD_gal_jk_values,
-                 Splus_D_gal_jk_values=Splus_D_gal_jk_values)
+                 Splus_D_gal_jk_values=Splus_D_gal_jk_values,
+                 ED_D=ED_D, EE=EE, ED_D_jk=ED_D_jk, EE_jk=EE_jk)
 
 
 def _restore_galaxy_order(stacked, order, *, fill):

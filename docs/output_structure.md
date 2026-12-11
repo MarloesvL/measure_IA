@@ -93,6 +93,40 @@ For the multipoles, all xi_g+, DD (etc) grids are in (r, mu_r), not in (r_p, pi)
 In one file, multiple redshift (snapshot) measurements can be saved without being overwritten, as well as the jackknife
 information for different numbers of jackknife realisations (num_jk) for the same dataset.
 
+## 3D alignment (`measure_xi_3d`)
+
+The 3D statistics are written under a `3d` group (below `Snapshot_[snapshot]` if a snapshot is given), one
+subgroup per statistic. Which subgroups appear depends on `corr_type` (see
+[Estimator definitions](estimator_definitions.md#3d-alignment-box)):
+
+```
+[output_file_name]
+└── 3d
+	├── xi_gg										corr_type 'gg', 'both', 'all'
+	│	├── [dataset_name]							xi_gg(r) = DD / RR - 1
+	│	├── [dataset_name]_r						r mean bin values
+	│	├── [dataset_name]_DD						weighted pair counts
+	│	├── [dataset_name]_RR						analytic random pairs of each shell
+	│	├── [dataset_name]_mean_[num_jk]			as for w_gg, with jackknife
+	│	├── [dataset_name]_jackknife_cov_[num_jk]
+	│	├── [dataset_name]_jackknife_[num_jk]
+	│	└── [dataset_name]_jk[num_jk]				jackknife realisations
+	│		├── [dataset_name]_[i]					realisation i, from 0 to num_jk - 1
+	│		└── [dataset_name]_[i]_[x]				x in [r, DD, RR], plus RD and SR (jk_edge_correction)
+	├── xi_g_plus									corr_type 'g+', 'both', 'all': xi_ED(r) = S_ED D / RR
+	│	├── ...										as xi_gg, with SD (= S_ED D) in place of DD;
+	│	└── ...										realisations add SR (= S_ED R, jk_edge_correction)
+	├── xi_plus_plus								corr_type '++', 'all': xi_EE(r) = S_EE S / RR, with SS in place of DD
+	├── ED											corr_type 'ED', 'all': ED(r) = S_ED D / DD, with SD and DD
+	└── EE											corr_type 'EE', 'all': EE(r) = S_EE S / DD, with SS and DD
+```
+
+Every subgroup has `[dataset_name]_r` and, with `num_jk > 0`, the `_mean_[num_jk]`,
+`_jackknife_cov_[num_jk]`, `_jackknife_[num_jk]` and `_jk[num_jk]` entries. The realisations of `ED` and `EE`
+hold their `_SD`/`_SS` and `_DD` sums; those of the three `xi_*` groups hold their numerator and `_RR`.
+`ReadData.read_MeasureIA_output` does not read these groups yet: read them with `read_cat` and a `sub_group`
+such as `"3d/ED/"`, or with `h5py`.
+
 ## Box vs lightcone
 
 The structure above applies to both `MeasureIABox` and `MeasureIALightcone`. Two things differ:

@@ -8,6 +8,9 @@ Which of them a run measures is set by the `corr_type` argument of `measure_xi_w
 [shape-shape correlations](#shape-shape-correlations), and `'all'` for every one of them. `'both'` is kept as a
 synonym for $g+$ and $gg$ together, which is what it has always meant.
 
+The alignment of full **3D** shapes in a periodic box, in bins of the 3D separation, is measured by a separate
+method, `measure_xi_3d`; see [3D alignment](#3d-alignment-box).
+
 ## Projected correlation functions
 
 First of all, we define $w_\mathrm{gg}$ and $w_{\mathrm{g}+}$ as follows:
@@ -184,6 +187,58 @@ without these keys raises before any pair counting.
 `corr_type='all'` measures $g+$, $gg$ and $++$ together. For backwards compatibility `'both'` keeps
 its original meaning of $g+$ and $gg$ only.
 
+## 3D alignment (box)
+
+`MeasureIABox.measure_xi_3d` measures how the **3D** major axes of galaxies align, in bins of the 3D separation
+$r$. Each bin is a whole spherical shell: there is no line of sight and nothing is projected. It needs 3D unit
+major-axis vectors $\hat a$ (an $(M, 3)$ `Axis_Direction`, see [Input](input.md#3d-alignment-box)); the axis ratio
+is not used. For a shape galaxy $i$ and a density galaxy $j$ at separation $\mathbf{r}_{ij}$, with unit vector
+$\hat r_{ij}$, the pair sums are
+
+\begin{align}
+S_{ED}D(r) &= \sum_{\{i,j\}}^{r} w_i w_j \left[(\hat a_i\cdot\hat r_{ij})^2 - \tfrac{1}{3}\right], \\\\
+S_{EE}S(r) &= \sum_{\{i,j\}}^{r} w_i w_j \left[(\hat a_i\cdot\hat a_j)^2 - \tfrac{1}{3}\right],
+\end{align}
+
+the second with the density sample's own axes $\hat a_j$. $1/3$ is the mean of $(\hat a\cdot\hat n)^2$ over
+random directions, so both vanish for random orientations; per pair they lie between $-1/3$ and $2/3$. The sign
+of $\hat a$ does not matter.
+
+Two normalisations are available. The **pair means** are the definitions of halotools `ed_3d` and `ee_3d` (the two
+agree to machine precision, see [Validation](validation.md)):
+
+\begin{align}
+ED(r) &= \frac{S_{ED}D}{DD}\,, & EE(r) &= \frac{S_{EE}S}{DD}\,.
+\end{align}
+
+The **correlation functions** divide by the analytic random pairs of the shell instead,
+$RR(r) = N_\mathrm{pairs}\,\tfrac{4\pi}{3}(r_2^3 - r_1^3)/V$, as $\xi_{g+}$ does in the box:
+
+\begin{align}
+\xi_{gg}(r) &= \frac{DD}{RR} - 1\,, & \xi_{ED}(r) &= \frac{S_{ED}D}{RR}\,, & \xi_{EE}(r) &= \frac{S_{EE}S}{RR}\,.
+\end{align}
+
+Both normalisations come from the same pair sums, so $\xi_{ED} = ED\,(1+\xi_{gg})$ and
+$\xi_{EE} = EE\,(1+\xi_{gg})$. No random term is subtracted. Over a whole spherical shell
+$(\hat a\cdot\hat r)^2 - 1/3$ integrates to zero, so in a periodic box the $S_{ED}R$ term vanishes exactly, and
+random points carry no shape, so $\xi_{EE}$ has no random term at all. (In a jackknife realisation the first no
+longer holds; see [below](#3d-statistics).)
+
+`corr_type` selects the statistics. In this method `'g+'` and `'++'` name the 3D $\xi_{ED}$ and $\xi_{EE}$, which
+carry no ellipticity amplitude and no responsivity, unlike the projected $\xi_{g+}$ and $\xi_{++}$:
+
+| `corr_type` | measures |
+|---|---|
+| `'gg'` | $\xi_{gg}(r)$ |
+| `'g+'` | $\xi_{ED}(r)$ |
+| `'++'` | $\xi_{EE}(r)$ |
+| `'both'` | $\xi_{ED}(r)$ and $\xi_{gg}(r)$ |
+| `'ED'` | $ED(r)$ |
+| `'EE'` | $EE(r)$ |
+| `'all'` | all five |
+
+`'++'`, `'EE'` and `'all'` need 3D axes on the density sample as well (`Axis_Direction_density_sample`).
+
 ## Multipoles
 
 For the multipole moment expansion, first introduced in [(Singh et al. 2024)](https://arxiv.org/abs/2307.02545), the
@@ -231,7 +286,7 @@ C_{ij} &= \frac{N_{\mathrm{jk}}-1}{N_{\mathrm{jk}}} \sum_{n=1}^{N_{\mathrm{jk}}}
 \bar{\psi_j}) \\
 &\mathrm{with} \ \bar{\psi_i} = \frac{1}{N_{\mathrm{jk}}} \sum_{n=1}^{N_{\mathrm{jk}}}\psi_i^n\\
 &\mathrm{and} \ \psi \in [w_{gg},w_{g+},w_{++},w_{\times\times},w_{+\times},
-\tilde{\xi}_{gg,0},\tilde{\xi}_{g+,2},\tilde{\xi}_{++,4}] \,.
+\tilde{\xi}_{gg,0},\tilde{\xi}_{g+,2},\tilde{\xi}_{++,4},\xi_{gg}(r),\xi_{ED},\xi_{EE},ED,EE] \,.
 \end{align}
 
 For **simulation boxes**, $N_\mathrm{jk}$ is the number of sub-boxes, which is related to the box-length $L$
@@ -307,6 +362,42 @@ The full-sample measurement does not change; `jk_edge_correction=False`
 reproduces the previous behaviour exactly. Against a 10$\times$ random catalogue run through MeasureIA, the
 jackknife errors agree to within 0.93–1.04 for $w_{gg}$, $w_{g+}$, $\tilde{\xi}_{gg,0}$ and
 $\tilde{\xi}_{g+,2}$ (`validation/box_jk_analytic_randoms.md`).
+
+### 3D statistics
+
+The [3D statistics](#3d-alignment-box) use the same delete-one sub-boxes and the same union deletion. The pair
+means need no correction: $ED_k = S_{ED}D_k/DD_k$ and $EE_k = S_{EE}S_k/DD_k$ involve no randoms, and removing
+pairs by their geometry does not bias a mean over the pairs that remain. They also do not need $r_\mathrm{max}
+\le L/2$.
+
+With `jk_edge_correction=True` (the default), the correlation functions use the full estimators
+
+\begin{align}
+\xi_{gg,k} &= \frac{DD_k - RD_k - SR_k + RR_k}{RR_k}\,, \\\\
+\xi_{ED,k} &= \frac{S_{ED}D_k - S_{ED}R_k}{RR_k}\,, \\\\
+\xi_{EE,k} &= \frac{S_{EE}S_k}{RR_k}\,,
+\end{align}
+
+with $RD_k$, $SR_k$ and $RR_k$ as [above](#box-jackknife-edge-correction), for a bin $b$ that is the whole
+spherical shell (an $(r,\mu_r)$ bin with $\mu_r\in[-1,1]$). Around a shape galaxy next to the removed sub-box,
+the retained randoms no longer fill the shell, so they no longer average $(\hat a\cdot\hat r)^2 - 1/3$ to zero.
+Because the whole shell integrates to zero, what remains is minus the part inside the sub-box:
+
+\begin{align}
+\frac{S_{ED}R_k}{N_{\mathrm{pairs},k}} &= -\frac{\sum_{j\notin k} w_j\,H_k(\mathbf{x}_j;b)}{W_{\mathrm{shape},k}\,(V-V_k)}\,,
+\qquad H_k(\mathbf{x};b) = \int_b \mathrm{d}^3s\;\mathbb{1}[\mathbf{x}+\mathbf{s}\in C_k]
+\left[(\hat a\cdot\hat s)^2 - \tfrac{1}{3}\right].
+\end{align}
+
+$H_k$ is positive for a galaxy whose major axis points at the removed sub-box and negative for one whose axis is
+perpendicular to it. Summed over galaxies it averages to zero, but it differs from realisation to realisation,
+so leaving it out adds scatter to the realisations and inflates the jackknife errors. It is computed with the
+same overlap machinery as the projected terms (the angle integrated exactly, the projected radius by
+Gauss-Legendre quadrature): per galaxy it agrees with a Monte Carlo integral to better than $10^{-3}$ of $V_b$,
+and per realisation with an explicit random catalogue counted through MeasureIA to within the randoms' own shot
+noise. $\xi_{EE}$ has no random term, so for it the correction is the exact $RR_k$ alone. `jk_edge_correction=False`
+uses the uncorrected $DD_k/RR_k - 1$, $S_{ED}D_k/RR_k$ and $S_{EE}S_k/RR_k$, with $RR_k$ the shell count in the
+volume $V - V_k$.
 
 ### How many patches?
 

@@ -35,6 +35,9 @@ implementations, for both the box and the lightcone.
 | Box $w_{++}$ (auto **and** cross) | halotools | projected $w_{++}$ | ratio exactly $1.0$ in every bin¹ |
 | Lightcone $w_{++}$, $w_{\times\times}$ | treecorr | raw $S_+S_+$, $S_\times S_\times$ sums | $\le3.5\times10^{-3}$ / $\le7.1\times10^{-3}$³ |
 | Box shape-shape jackknife | — (self-consistency) | delete-one realisations | machine precision ($\le10^{-9}$) |
+| Box 3D $ED$, $EE$, $\xi_{gg}(r)$ | halotools | `ed_3d`, `ee_3d` (weighted and not), `tpcf` | machine precision ($\le6\times10^{-14}$) |
+| Box 3D, known answers | — (toy catalogues) | $ED$, $EE$, $\xi_{EE}$; isotropic null with jackknife errors | within the pair noise ($4\sigma$) |
+| Box 3D jackknife edge correction ($S_{ED}R_k$) | explicit random catalogue through MeasureIA | every realisation and bin | within the randoms' shot noise ($\le1.6\sigma$) |
 
 ¹ Agreement is exact up to floating point / the external code's output precision, once the responsivity
 $2\mathcal{R}$ factor is accounted for (MeasureIA divides $S_+$ terms by $2\mathcal{R}$; halotools and corr_pc do

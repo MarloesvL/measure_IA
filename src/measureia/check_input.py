@@ -93,6 +93,11 @@ class CheckInput:
 		inconsistent lengths or non-finite values (unlike the previous bare ``assert``s, which
 		carried no message and were stripped under ``python -O``).
 
+		The axis directions are either projected, shape (M, 2), for the projected statistics,
+		or 3D, shape (M, 3), for the 3D statistics (``measure_xi_3d``). With projected axes the
+		axis ratios and the line-of-sight index are required; with 3D axes they are optional
+		(the 3D statistics use neither) and are only checked when present.
+
 		Parameters
 		----------
 		dict : dict
@@ -100,6 +105,11 @@ class CheckInput:
 		names : iterable of 5 str
 			Key names of the positions of the density sample, positions of the shape sample, axis directions,
 			axis ratios and line-of-sight index, in that order.
+
+		Returns
+		-------
+		int
+			The dimension of the axis directions: 2 (projected) or 3 (3D).
 
 		"""
 		(positions_density_sample_name, positions_shape_sample_name, axis_direction_name, axis_ratio_name,
@@ -113,15 +123,23 @@ class CheckInput:
 		pos_d = _ndarray(positions_density_sample_name)
 		pos_s = _ndarray(positions_shape_sample_name)
 		axis_dir = _ndarray(axis_direction_name)
-		axis_ratio = _ndarray(axis_ratio_name)
+		if axis_dir.ndim != 2 or axis_dir.shape[1] not in (2, 3):
+			raise ValueError(
+				f"'{axis_direction_name}' must have shape (M, 2) for projected axes or (M, 3) for 3D axes, "
+				f"got {axis_dir.shape}.")
+		axis_dim = axis_dir.shape[1]
+		if axis_dim == 2:
+			# projected statistics need both; check_dict normally reports this first
+			for key in (axis_ratio_name, line_of_sight_index_name):
+				if key not in dict:
+					raise KeyError(f"Your data dictionary does not contain {key}.")
+		axis_ratio = _ndarray(axis_ratio_name) if axis_ratio_name in dict else None
 
 		if pos_d.ndim != 2 or pos_d.shape[1] != 3:
 			raise ValueError(f"'{positions_density_sample_name}' must have shape (N, 3), got {pos_d.shape}.")
 		if pos_s.ndim != 2 or pos_s.shape[1] != 3:
 			raise ValueError(f"'{positions_shape_sample_name}' must have shape (N, 3), got {pos_s.shape}.")
-		if axis_dir.ndim != 2 or axis_dir.shape[1] != 2:
-			raise ValueError(f"'{axis_direction_name}' must have shape (M, 2), got {axis_dir.shape}.")
-		if axis_ratio.ndim != 1:
+		if axis_ratio is not None and axis_ratio.ndim != 1:
 			raise ValueError(f"'{axis_ratio_name}' must be a 1-D array, got shape {axis_ratio.shape}.")
 
 		# axis_direction and axis_ratio describe the shape sample and must align with it
@@ -129,23 +147,25 @@ class CheckInput:
 			raise ValueError(
 				f"'{axis_direction_name}' (length {len(axis_dir)}) must match "
 				f"'{positions_shape_sample_name}' (length {len(pos_s)}).")
-		if len(axis_ratio) != len(pos_s):
+		if axis_ratio is not None and len(axis_ratio) != len(pos_s):
 			raise ValueError(
 				f"'{axis_ratio_name}' (length {len(axis_ratio)}) must match "
 				f"'{positions_shape_sample_name}' (length {len(pos_s)}).")
 
 		for key, arr in ((positions_density_sample_name, pos_d), (positions_shape_sample_name, pos_s),
 						 (axis_direction_name, axis_dir), (axis_ratio_name, axis_ratio)):
-			if not np.isfinite(arr).all():
+			if arr is not None and not np.isfinite(arr).all():
 				raise ValueError(f"'{key}' contains NaN or infinite values.")
 
+		if line_of_sight_index_name not in dict:  # optional with 3D axes (checked above for 2D)
+			return axis_dim
 		los = dict[line_of_sight_index_name]
 		if not isinstance(los, (int, np.integer)):
 			raise TypeError(
 				f"'{line_of_sight_index_name}' must be an integer (0, 1 or 2), got {type(los).__name__}.")
 		if los not in (0, 1, 2):
 			raise ValueError(f"'{line_of_sight_index_name}' must be 0, 1 or 2, got {los}.")
-		return
+		return axis_dim
 
 	@staticmethod
 	def check_type_input_data_lightcone(dict, names):
@@ -194,7 +214,7 @@ class CheckInput:
 		return
 
 	@staticmethod
-	def check_density_sample_shapes(dict, names, geometry):
+	def check_density_sample_shapes(dict, names, geometry, axis_dim=2):
 		"""Checks the **optional** density-sample shape entries, which the shape-shape
 		(``corr_type='++'``) correlation needs.
 
@@ -215,6 +235,11 @@ class CheckInput:
 			e2_density_sample_name)``.
 		geometry : str
 			``'box'`` or ``'lightcone'``.
+		axis_dim : int, optional
+			Box only: the dimension of the shape sample's axis directions, 2 (projected,
+			default) or 3 (3D). The density sample's axes must have the same dimension. With
+			3D axes the density sample's axis ratios are optional (the 3D statistics do not use
+			them), so the axis directions alone mark the density sample as carrying shapes.
 
 		Returns
 		-------
@@ -224,15 +249,19 @@ class CheckInput:
 		"""
 		if geometry not in ("box", "lightcone"):
 			raise ValueError(f"geometry must be 'box' or 'lightcone', got {geometry!r}.")
+		if geometry == "box" and axis_dim not in (2, 3):
+			raise ValueError(f"axis_dim must be 2 or 3, got {axis_dim!r}.")
 		reference_name, *shape_names = names
 		present = [name for name in shape_names if name in dict]
 		if not present:
 			return False
-		if len(present) != len(shape_names):
-			missing = [name for name in shape_names if name not in dict]
+		# with 3D axes only the axis directions are required; the axis ratios may be left out
+		required = shape_names[:1] if (geometry == "box" and axis_dim == 3) else shape_names
+		missing = [name for name in required if name not in dict]
+		if missing:
 			raise KeyError(
 				f"The density sample carries {present} but not {missing}. Shape-shape "
-				f"correlations need all of {list(shape_names)} on the density sample; supply "
+				f"correlations need all of {list(required)} on the density sample; supply "
 				f"the missing keys, or none of them if you do not want a shape-shape "
 				f"measurement.")
 
@@ -246,12 +275,17 @@ class CheckInput:
 		if geometry == "box":
 			axis_dir_name, axis_ratio_name = shape_names
 			axis_dir = _ndarray(axis_dir_name)
-			axis_ratio = _ndarray(axis_ratio_name)
-			if axis_dir.ndim != 2 or axis_dir.shape[1] != 2:
-				raise ValueError(f"'{axis_dir_name}' must have shape (N, 2), got {axis_dir.shape}.")
-			if axis_ratio.ndim != 1:
-				raise ValueError(f"'{axis_ratio_name}' must be a 1-D array, got shape {axis_ratio.shape}.")
-			arrays = ((axis_dir_name, axis_dir), (axis_ratio_name, axis_ratio))
+			if axis_dir.ndim != 2 or axis_dir.shape[1] != axis_dim:
+				kind = "3D" if axis_dim == 3 else "projected"
+				raise ValueError(
+					f"'{axis_dir_name}' must have shape (N, {axis_dim}), like the shape sample's "
+					f"{kind} axis directions, got {axis_dir.shape}.")
+			arrays = [(axis_dir_name, axis_dir)]
+			if axis_ratio_name in dict:
+				axis_ratio = _ndarray(axis_ratio_name)
+				if axis_ratio.ndim != 1:
+					raise ValueError(f"'{axis_ratio_name}' must be a 1-D array, got shape {axis_ratio.shape}.")
+				arrays.append((axis_ratio_name, axis_ratio))
 		else:
 			arrays = tuple((name, _ndarray(name)) for name in shape_names)
 			for name, arr in arrays:
