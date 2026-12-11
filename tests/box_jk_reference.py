@@ -10,7 +10,8 @@ correction in ``measureia.box_jk_analytic``. Used only by the tests.
   100 sparse, 100 strong-clustering and 40 dense mocks
   (``validation/box_jk_analytic_randoms.md``). The only change is an optional per-galaxy
   weight on the volume sums (the prototype was unit-weight only).
-- ``mc_overlap`` is a brute-force Monte Carlo of the same overlaps, one galaxy at a time.
+- ``mc_overlap`` is a brute-force Monte Carlo of the same overlaps, one galaxy at a time;
+  ``mc_ed_overlap`` the same for the 3D ED hole integral (``analytic_ed_terms``).
 - ``precise_overlap_rppi`` is an adaptive-quadrature rp-pi overlap (~1e-12 of V_b), the
   reference for the module's exact closed form.
 - ``self_overlap_fraction_grid`` integrates the sub-box self-overlap V_ov(s) over a bin on a
@@ -246,6 +247,24 @@ def mc_overlap(x, k, L_subboxes, *, boxsize, r1, r2, b1, b2, binning="rppi", ref
     fo, fq = inside.astype(float), inside * c
     return (Vb * fo.mean(), Vb * fq.mean(),
             Vb * fo.std() / np.sqrt(n), Vb * fq.std() / np.sqrt(n))
+
+
+def mc_ed_overlap(x, axis, k, L_subboxes, *, boxsize, r1, r2, n=1_000_000, seed=0):
+    """Monte Carlo estimate of the 3D ED hole integral for one galaxy at x with major axis
+    ``axis``, sub-box k, one spherical shell [r1, r2):
+    H = V_b * E[1(x + s in C_k) ((a.s^)^2 - 1/3)], s uniform in the shell.
+    Returns (H, sigma_H)."""
+    rng = np.random.default_rng(seed)
+    s = sample_bin(rng, n, r1, r2, -1.0, 1.0, "rmu")
+    a = np.asarray(axis, float) / np.linalg.norm(axis)
+    Vb = shell_volumes([r1, r2], [-1.0, 1.0], "rmu")[0, 0]
+    L_sub = boxsize / L_subboxes
+    ix, iy, iz = k // (L_subboxes ** 2), (k // L_subboxes) % L_subboxes, k % L_subboxes
+    y = np.mod(np.asarray(x, float)[None, :] + s, boxsize)
+    inside = ((np.floor(y[:, 0] / L_sub) == ix) & (np.floor(y[:, 1] / L_sub) == iy)
+              & (np.floor(y[:, 2] / L_sub) == iz))
+    f = inside * ((s @ a) ** 2 / np.sum(s * s, axis=1) - 1.0 / 3.0)
+    return Vb * f.mean(), Vb * f.std() / np.sqrt(n)
 
 
 # ---------------------------------------------------------------------------

@@ -586,9 +586,10 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 		chunk_size : int, optional
 			Size of the chunks of data sent to each multiprocessing node.
 		jk_edge_correction : bool, optional
-			If True (default), the RR-normalised jackknife realisations ('gg', 'g+', '++') use the exact union
-			RR, and the 'g+' realisations also the shape-random term that removing a sub-box introduces.
-			Requires r_max to be at most half the box. The pair-mean 'ED' / 'EE' realisations involve no randoms
+			If True (default), the RR-normalised jackknife realisations ('gg', 'g+', '++') get the random terms
+			a uniform random catalogue would give after removing the sub-box (analytic, infinite randoms): the
+			exact union RR, the DR and RD terms for 'gg' ((DD - RD - SR + RR) / RR) and the shape-random term
+			for 'g+' ((S_ED D - S_ED R) / RR). Requires r_max to be at most half the box. The pair-mean 'ED' / 'EE' realisations involve no randoms
 			and need no correction.
 
 		Notes

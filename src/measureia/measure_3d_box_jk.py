@@ -161,14 +161,16 @@ class Measure3DBoxJackknife(Measure3DBox):
 		the full spherical shell as the bin: r-mu binning with a single mu bin [-1, 1]):
 
 		.. math:: \xi_{gg,k} = (DD_k - RD_k - SR_k + RR_k) / RR_k, \qquad
-				  \xi_{ED,k} = S_{ED}D_k / RR_k, \qquad
+				  \xi_{ED,k} = (S_{ED}D_k - S_{ED}R_k) / RR_k, \qquad
 				  \xi_{EE,k} = S_{EE}S_k / RR_k
 
-		with RR_k the exact union RR. Random points carry no shape, so the EE numerator has no random term.
-		The ED numerator does in principle (randoms around shape galaxies next to the removed sub-box no longer
-		average (a.r)^2 - 1/3 to zero); that term is added by milestone 4 of plans/3D_ALIGNMENT_PLAN.md.
-		``_{k}_RR`` becomes the exact union RR_k, and ``_{k}_RD``, ``_{k}_SR`` (gg) are added. The pair-mean
-		ED / EE realisations involve no randoms and are not touched, nor is the full-sample measurement.
+		with RR_k the exact union RR. Around a shape galaxy next to the removed sub-box the retained randoms no
+		longer fill the shell, so they no longer average (a.r)^2 - 1/3 to zero: S_ED R_k is minus the integral
+		over the removed part of the shell (``box_jk_analytic.analytic_ed_terms``). It vanishes for the full
+		sample. Random points carry no shape, so the EE numerator has no random term.
+		``_{k}_RR`` becomes the exact union RR_k, and ``_{k}_RD``, ``_{k}_SR`` (gg) and ``_{k}_SR`` (g+,
+		S_ED R_k) are added. The pair-mean ED / EE realisations involve no randoms and are not touched, nor is
+		the full-sample measurement.
 
 		Parameters
 		----------
@@ -202,10 +204,17 @@ class Measure3DBoxJackknife(Measure3DBox):
 		RR_jk_denom = RR_jk.copy()  # guard against empty realisations/bins, as the backends do
 		RR_jk_denom[RR_jk_denom == 0] = 1
 
-		if "3d/xi_gg" in groups:
+		need_ed = "3d/xi_g_plus" in groups
+		if "3d/xi_gg" in groups or need_ed:
 			sample_set = pair_kernel.prepare_box_samples(
-				self.data, masks, self.Num_position, self.Num_shape, shapes=False, ellipticity="distortion",
-				base=self, require_full_masks=True)
+				self.data, masks, self.Num_position, self.Num_shape, shapes="3d" if need_ed else False,
+				ellipticity="distortion", base=self, require_full_masks=True)
+		if need_ed:
+			EDR = box_jk_analytic.analytic_ed_terms(
+				sample_set.pos_shape, sample_set.axis_direction, jk_shape, L_subboxes,
+				weight_shape=sample_set.weight_shape, num_nodes=self.num_nodes, boxsize=self.boxsize,
+				r_bins=self.r_bins)
+		if "3d/xi_gg" in groups:
 			zeros = np.zeros(len(sample_set.pos_shape))
 			DR, RD, _ = box_jk_analytic.analytic_dr_terms(
 				sample_set.pos, sample_set.pos_shape, zeros, zeros, jk_pos, jk_shape, L_subboxes,
@@ -223,12 +232,18 @@ class Measure3DBoxJackknife(Measure3DBox):
 					write_dataset_hdf5(group, f"{dataset_name}_{k}_RR", data=RR_jk[k])
 					write_dataset_hdf5(group, f"{dataset_name}_{k}_RD", data=RD_k)
 					write_dataset_hdf5(group, f"{dataset_name}_{k}_SR", data=SR_k)
-			for g, suffix in (("3d/xi_g_plus", "_SD"), ("3d/xi_plus_plus", "_SS")):
-				if g not in groups:
-					continue
-				group = output_file[paths[g]]
+			if need_ed:
+				group = output_file[paths["3d/xi_g_plus"]]
 				for k in range(num_box):
-					S_k = group[f"{dataset_name}_{k}{suffix}"][:]
+					SD_k = group[f"{dataset_name}_{k}_SD"][:]
+					SR_k = num_pairs[k] * EDR[k]
+					write_dataset_hdf5(group, f"{dataset_name}_{k}", data=(SD_k - SR_k) / RR_jk_denom[k])
+					write_dataset_hdf5(group, f"{dataset_name}_{k}_RR", data=RR_jk[k])
+					write_dataset_hdf5(group, f"{dataset_name}_{k}_SR", data=SR_k)
+			if "3d/xi_plus_plus" in groups:
+				group = output_file[paths["3d/xi_plus_plus"]]
+				for k in range(num_box):
+					S_k = group[f"{dataset_name}_{k}_SS"][:]
 					write_dataset_hdf5(group, f"{dataset_name}_{k}", data=S_k / RR_jk_denom[k])
 					write_dataset_hdf5(group, f"{dataset_name}_{k}_RR", data=RR_jk[k])
 		return

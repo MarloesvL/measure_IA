@@ -52,7 +52,9 @@ from . import worker_pool
 __all__ = [
     "arc_integrals",
     "subbox_overlaps",
+    "subbox_ed_overlap",
     "analytic_dr_terms",
+    "analytic_ed_terms",
     "self_overlap_fraction",
     "exact_union_rr",
     "bin_volumes",
@@ -94,9 +96,11 @@ def check_half_box(boxsize, r_bins, bins2, binning):
 # Sky-plane geometry
 # ---------------------------------------------------------------------------
 
-def arc_integrals(r, ax, bx, ay, by):
+def arc_integrals(r, ax, bx, ay, by, first_harmonics=False):
     r"""Integrals of 1, cos 2phi and sin 2phi d phi over the arcs of the circle of radius r about
     the origin that lie inside the rectangle [ax, bx] x [ay, by]. All arguments broadcast.
+    With ``first_harmonics`` also those of cos phi and sin phi (for the 3D ED term, whose
+    integrand mixes the projected and line-of-sight components).
 
     x in [ax, bx] means cos phi in [ax/r, bx/r]: phi in +-[alpha1, alpha2]. y in [ay, by] means
     sin phi in [ay/r, by/r]: phi in [beta1, beta2] or [pi - beta2, pi - beta1]. The arcs are
@@ -111,22 +115,25 @@ def arc_integrals(r, ax, bx, ay, by):
     Returns
     -------
     I0, Ic, Is : ndarrays
+        (and I1c, I1s, the cos phi and sin phi integrals, with ``first_harmonics``)
     """
     r, ax, bx, ay, by = np.broadcast_arrays(*(np.asarray(v, dtype=float) for v in (r, ax, bx, ay, by)))
     ok = r > 0
     with np.errstate(divide="ignore", invalid="ignore"):
         ratios = [np.clip(v / np.where(ok, r, 1.0), -1.0, 1.0) for v in (bx, ax, ay, by)]
     cbx, cax, say, sby = ratios
-    # (angle, sin 2phi, cos 2phi) of every endpoint
+    # (angle, sin 2phi, cos 2phi, sin phi, cos phi) of every endpoint
     def x_end(c, sign):
-        return sign * np.arccos(c), sign * 2 * c * np.sqrt(1 - c * c), 2 * c * c - 1
+        sq = np.sqrt(1 - c * c)
+        return sign * np.arccos(c), sign * 2 * c * sq, 2 * c * c - 1, sign * sq, c
 
     def y_end(s, shift):
         b = np.arcsin(s)
-        s2, c2 = 2 * s * np.sqrt(1 - s * s), 1 - 2 * s * s
+        sq = np.sqrt(1 - s * s)
+        s2, c2 = 2 * s * sq, 1 - 2 * s * s
         if shift == 0:
-            return b, s2, c2
-        return shift - b, -s2, c2                      # pi - beta or -pi - beta
+            return b, s2, c2, s, sq
+        return shift - b, -s2, c2, s, -sq              # pi - beta or -pi - beta
 
     x_int = [(x_end(cbx, 1), x_end(cax, 1)), (x_end(cax, -1), x_end(cbx, -1))]
     y_int = [(y_end(say, 0), y_end(sby, 0)), (y_end(sby, np.pi), y_end(say, np.pi)),
@@ -134,6 +141,8 @@ def arc_integrals(r, ax, bx, ay, by):
     I0 = np.zeros(r.shape)
     Ic = np.zeros(r.shape)
     Is = np.zeros(r.shape)
+    I1c = np.zeros(r.shape) if first_harmonics else None
+    I1s = np.zeros(r.shape) if first_harmonics else None
     for xl, xh in x_int:
         for yl, yh in y_int:
             lo_x = xl[0] >= yl[0]
@@ -144,7 +153,13 @@ def arc_integrals(r, ax, bx, ay, by):
             I0 += np.where(full, hi - lo, 0.0)
             Ic += np.where(full, 0.5 * (np.where(hi_x, xh[1], yh[1]) - np.where(lo_x, xl[1], yl[1])), 0.0)
             Is += np.where(full, 0.5 * (np.where(lo_x, xl[2], yl[2]) - np.where(hi_x, xh[2], yh[2])), 0.0)
-    return np.where(ok, I0, 0.0), np.where(ok, Ic, 0.0), np.where(ok, Is, 0.0)
+            if first_harmonics:
+                I1c += np.where(full, np.where(hi_x, xh[3], yh[3]) - np.where(lo_x, xl[3], yl[3]), 0.0)
+                I1s += np.where(full, np.where(lo_x, xl[4], yl[4]) - np.where(hi_x, xh[4], yh[4]), 0.0)
+    out = (np.where(ok, I0, 0.0), np.where(ok, Ic, 0.0), np.where(ok, Is, 0.0))
+    if first_harmonics:
+        out += (np.where(ok, I1c, 0.0), np.where(ok, I1s, 0.0))
+    return out
 
 
 def _quadrant_moments(a, b, r):
@@ -264,17 +279,40 @@ def _shell_heights(rho_tab, r_bins):
     return a, b
 
 
-def _rmu_height_overlap(zlo, zhi, a_sh, b_sh, m_lo, m_hi):
+_HEIGHT_KERNELS = ("perp", "cross", "los")
+
+
+def _height_antiderivative(kernel, z, rho):
+    """Antiderivative in the height z of the kernels at projected radius rho > 0 (s^2 = rho^2 + z^2):
+    'perp' rho^2 / s^2, 'cross' rho z / s^2 and 'los' z^2 / s^2. Together with the arc moments they
+    integrate the squared components of the unit separation (``analytic_ed_terms``)."""
+    if kernel == "perp":
+        return rho * np.arctan(z / rho)
+    if kernel == "cross":
+        return 0.5 * rho * np.log(rho * rho + z * z)
+    if kernel == "los":
+        return z - rho * np.arctan(z / rho)
+    raise ValueError(f"unknown height kernel {kernel!r}; expected one of {_HEIGHT_KERNELS}")
+
+
+def _rmu_height_overlap(zlo, zhi, a_sh, b_sh, m_lo, m_hi, kernel=None, rho=None):
     """Length of the heights h that lie in the (r, mu) bin at projected radius rho AND in
     [zlo, zhi): the shell |h| in [a, b], the mu-bin h in [rho g_lo, rho g_hi].
     zlo, zhi: (G,); a_sh, b_sh: (n_r, 1, Q, 1); m_lo, m_hi: (n_r, 1, Q, n_mu)
-    -> (n_r, G, Q, n_mu)."""
+    -> (n_r, G, Q, n_mu). With ``kernel`` (see ``_height_antiderivative``; needs ``rho``, shaped like
+    a_sh) the kernel is integrated over those heights instead of 1."""
     zl, zh = zlo[None, :, None, None], zhi[None, :, None, None]
     out = 0.0
     for lo_s, hi_s in ((a_sh, b_sh), (-b_sh, -a_sh)):
         lo = np.maximum(lo_s, m_lo)
         hi = np.minimum(hi_s, m_hi)
-        out = out + np.clip(np.minimum(hi, zh) - np.maximum(lo, zl), 0, None)
+        if kernel is None:
+            out = out + np.clip(np.minimum(hi, zh) - np.maximum(lo, zl), 0, None)
+            continue
+        u, v = np.broadcast_arrays(np.maximum(lo, zl), np.minimum(hi, zh))
+        filled = v > u
+        out = out + np.where(filled, _height_antiderivative(kernel, np.where(filled, v, 0.0), rho)
+                             - _height_antiderivative(kernel, np.where(filled, u, 0.0), rho), 0.0)
     return out
 
 
@@ -343,11 +381,12 @@ def _los_part(points, L_subboxes, *, boxsize, bins2, reflect):
 
 def _sky_part_rmu(points, L_subboxes, moment_weights, *, boxsize, r_bins, rp_cut):
     """r-mu sky-plane factors, already weighted per galaxy. For every combination t of
-    ``moment_weights`` (tuples (u_0, u_1, u_2) of per-galaxy arrays or None),
+    ``moment_weights`` (tuples (u_0, u_1, u_2) of per-galaxy arrays or None, optionally with
+    (u_3, u_4) for cos phi and sin phi),
 
         A[r, t, c, g, q] = w_q(r) sum_m u_m[g] I_m(rho_q(r); g, c),
 
-    with I_m the arc integrals of (1, cos 2phi, sin 2phi) over column c's periodic images about
+    with I_m the arc integrals of (1, cos 2phi, sin 2phi[, cos phi, sin phi]) over column c's periodic images about
     galaxy g, at bin r's node rho_q and with its quadrature weight w_q. Shape
     (n_r, T, L^2, G, n_q), so that A[r].reshape(T L^2, G n_q) is a view (no copy) for the
     matrix product with the line-of-sight factors.
@@ -369,7 +408,8 @@ def _sky_part_rmu(points, L_subboxes, moment_weights, *, boxsize, r_bins, rp_cut
     p, u = np.nonzero((nodes[None, :] > d_min[:, None]) & (nodes[None, :] < d_max[:, None]))
     if len(p) == 0:
         return np.zeros((n_r, T, ncol, G, Q))
-    I = arc_integrals(nodes[u], ax[p], bx[p], ay[p], by[p])
+    first = any(len(uw) > 3 for uw in moment_weights)      # cos phi / sin phi moments (3D ED term)
+    I = arc_integrals(nodes[u], ax[p], bx[p], ay[p], by[p], first_harmonics=first)
     g = gal[p]
     flat = ((r_idx[u] * T * ncol + col[p]) * G + g) * Q + q_idx[u]          # index of (r, t = 0, c, g, q)
     vals = []
@@ -385,10 +425,11 @@ def _sky_part_rmu(points, L_subboxes, moment_weights, *, boxsize, r_bins, rp_cut
     return out.reshape(n_r, T, ncol, G, Q)
 
 
-def _los_part_rmu(points, L_subboxes, *, boxsize, r_bins, bins2, reflect, rp_cut):
+def _los_part_rmu(points, L_subboxes, *, boxsize, r_bins, bins2, reflect, rp_cut, kernel=None):
     """r-mu line-of-sight factors: per (r, mu) bin, at each of bin r's rho nodes, the length of
     the bin's heights that fall in sub-box slab iz (periodic). Shape (n_r, G, n_q, L, n_mu), so
-    that los[r].reshape(G n_q, L n_mu) is a view."""
+    that los[r].reshape(G n_q, L n_mu) is a view. With ``kernel`` the integral of that height
+    kernel (``_height_antiderivative``) over the same heights instead of their length."""
     L_sub = boxsize / L_subboxes
     lo2, hi2 = _second_bins(bins2, reflect)
     z = points[:, 2]
@@ -396,6 +437,7 @@ def _los_part_rmu(points, L_subboxes, *, boxsize, r_bins, bins2, reflect, rp_cut
     a_sh, b_sh = (h.T[:, None, :, None] for h in _shell_heights(rho_tab, r_bins))  # (n_r, 1, Q, 1)
     m_lo = (rho_tab[:, :, None] * _mu_slopes(lo2)[None, None])[:, None]            # (n_r, 1, Q, n_mu)
     m_hi = (rho_tab[:, :, None] * _mu_slopes(hi2)[None, None])[:, None]
+    rho = rho_tab[:, None, :, None]                                                # (n_r, 1, Q, 1)
     r_max = float(np.max(r_bins))
     out = np.zeros((rho_tab.shape[0], len(points), rho_tab.shape[1], L_subboxes, len(lo2)))
     for iz in range(L_subboxes):
@@ -403,7 +445,7 @@ def _los_part_rmu(points, L_subboxes, *, boxsize, r_bins, bins2, reflect, rp_cut
         for zl, zh in _images(iz * L_sub - z, L_sub, boxsize):
             near = np.nonzero((zh > -r_max) & (zl < r_max))[0]
             if len(near):
-                slab[:, near] += _rmu_height_overlap(zl[near], zh[near], a_sh, b_sh, m_lo, m_hi)
+                slab[:, near] += _rmu_height_overlap(zl[near], zh[near], a_sh, b_sh, m_lo, m_hi, kernel, rho)
     return out
 
 
@@ -449,6 +491,55 @@ def subbox_overlaps(points, k, L_subboxes, *, boxsize, r_bins, bins2, binning="r
     return tuple(np.einsum("rgq,rgqm->grm", sky[:, m], los) for m in range(3))
 
 
+def _ed_moment_weights(axis, weight=None):
+    """The three (height kernel, arc-moment weights) combinations whose overlap integrals add up to
+    int [(a.s^)^2 - 1/3] (see ``analytic_ed_terms``), per galaxy, times ``weight``."""
+    a = np.asarray(axis, dtype=float)
+    a = a / np.linalg.norm(a, axis=1)[:, None]
+    w = np.ones(len(a)) if weight is None else np.asarray(weight, dtype=float)
+    ax_, ay_, az_ = a[:, 0], a[:, 1], a[:, 2]
+    return ["perp", "cross", "los"], [
+        (w * (0.5 * (ax_ ** 2 + ay_ ** 2) - 1.0 / 3.0), w * 0.5 * (ax_ ** 2 - ay_ ** 2), w * ax_ * ay_),
+        (None, None, None, w * 2 * az_ * ax_, w * 2 * az_ * ay_),
+        (w * (az_ ** 2 - 1.0 / 3.0), None, None),
+    ]
+
+
+def subbox_ed_overlap(points, axis, k, L_subboxes, *, boxsize, r_bins):
+    r"""Per galaxy, the integral of (a.s^)^2 - 1/3 over the part of each spherical shell that lies in
+    sub-box k (periodic): H_k(x; b) = int_b d^3s 1[x + s in C_k] [(a.s^)^2 - 1/3], the geometry of
+    ``analytic_ed_terms``. Over all sub-boxes it sums to zero (a full shell).
+
+    Parameters
+    ----------
+    points : ndarray (N, 3)
+    axis : ndarray (N, 3)
+        Major-axis directions (normalised here).
+    k : int
+        Sub-box index, k = ix L^2 + iy L + iz.
+    L_subboxes : int
+    boxsize : float
+    r_bins : ndarray
+
+    Returns
+    -------
+    H : ndarray (N, n_r)
+    """
+    bins2 = np.array([-1.0, 1.0])
+    check_half_box(boxsize, r_bins, bins2, "rmu")
+    points = np.atleast_2d(np.asarray(points, dtype=float))
+    L = L_subboxes
+    c, iz = k // L, k % L
+    kernels, moment_weights = _ed_moment_weights(np.atleast_2d(axis))
+    sky = _sky_part_rmu(points, L, moment_weights, boxsize=boxsize, r_bins=r_bins, rp_cut=0.0)[:, :, c]  # (n_r, 3, N, Q)
+    H = 0.0
+    for t, kernel in enumerate(kernels):
+        los = _los_part_rmu(points, L, boxsize=boxsize, r_bins=r_bins, bins2=bins2, reflect=False, rp_cut=0.0,
+                            kernel=kernel)[:, :, :, iz, 0]                                      # (n_r, N, Q)
+        H = H + np.einsum("rgq,rgq->gr", sky[:, t], los)
+    return H
+
+
 # ---------------------------------------------------------------------------
 # Per-realisation random terms
 # ---------------------------------------------------------------------------
@@ -471,10 +562,14 @@ def _chunk_size(L_subboxes, r_bins, bins2, binning, boxsize):
 
 
 def _retained_overlap_sums(points, lab, L_subboxes, moment_weights, *, boxsize, r_bins, bins2, binning,
-                           reflect, rp_cut, chunk_size, num_nodes=1):
+                           reflect, rp_cut, chunk_size, num_nodes=1, kernels=None):
     """For each sub-box k, sum over the galaxies NOT in k of sum_m u_m O^m_k, with O^m the
     overlap moments (1, cos 2phi, sin 2phi) and u_m = moment_weights[m] (per galaxy, or None).
     Returns a list of arrays (N_jk, n_r, n_2), one per requested combination.
+
+    ``kernels`` (r-mu only): one height kernel per combination (None, or a name of
+    ``_height_antiderivative``), integrated over the overlap instead of 1; the combinations may
+    then also carry the cos phi / sin phi moments (u_3, u_4). Used by ``analytic_ed_terms``.
 
     The sum over all galaxies is one matrix product per chunk: (galaxy x column) sky factors
     against (galaxy x slab) line-of-sight factors, contracted over galaxies (and rho nodes in
@@ -489,6 +584,10 @@ def _retained_overlap_sums(points, lab, L_subboxes, moment_weights, *, boxsize, 
     n_r, n_2 = len(r_bins) - 1, len(bins2) - 1
     T = len(moment_weights)
     kw = dict(boxsize=boxsize, r_bins=r_bins, bins2=bins2, binning=binning, reflect=reflect, rp_cut=rp_cut)
+    if kernels is not None:
+        if binning != "rmu":
+            raise ValueError("height kernels are only defined for binning='rmu'")
+        kw["kernels"] = list(kernels)
     n_chunks = -(-len(points) // chunk_size)
     n_blocks = min(n_chunks, _BLOCKS_PER_NODE * num_nodes) if num_nodes > 1 else min(n_chunks, 1)
     edges = [chunk_size * (n_chunks * b // n_blocks) for b in range(n_blocks)] + [len(points)]
@@ -521,11 +620,12 @@ def _block_overlap_sums(task):
     return totals, own
 
 
-def _chunk_overlap_sums(x, lab_c, L, moment_weights, *, boxsize, r_bins, bins2, binning, reflect, rp_cut):
+def _chunk_overlap_sums(x, lab_c, L, moment_weights, *, boxsize, r_bins, bins2, binning, reflect, rp_cut,
+                        kernels=None):
     """One chunk of galaxies' contribution to ``_retained_overlap_sums``: the sum over the chunk
     of sum_m u_m O^m for every (column, slab) sub-box, shape (T, L^2, L, n_r, n_2), and the
     same restricted to each galaxy's own sub-box, summed per sub-box, shape (T, N_jk, n_r n_2).
-    ``moment_weights`` holds the chunk's slices."""
+    ``moment_weights`` holds the chunk's slices; ``kernels`` as in ``_retained_overlap_sums``."""
     G = len(x)
     n_jk = L ** 3
     n_r, n_2 = len(r_bins) - 1, len(bins2) - 1
@@ -545,6 +645,9 @@ def _chunk_overlap_sums(x, lab_c, L, moment_weights, *, boxsize, r_bins, bins2, 
             own[t] = _scatter_sum(n_jk, lab_c, own_vals.reshape(G, n_r * n_2))
         return tot, own
     A = _sky_part_rmu(x, L, moment_weights, boxsize=boxsize, r_bins=r_bins, rp_cut=rp_cut)  # (n_r, T, L^2, G, Q)
+    if kernels is not None:
+        return _chunk_kernel_sums(x, lab_c, L, A, kernels, boxsize=boxsize, r_bins=r_bins, bins2=bins2,
+                                  reflect=reflect, rp_cut=rp_cut)
     los = _los_part_rmu(x, L, boxsize=boxsize, r_bins=r_bins, bins2=bins2, reflect=reflect,
                         rp_cut=rp_cut)                                                     # (n_r, G, Q, L, n_2)
     Q = A.shape[-1]
@@ -557,6 +660,97 @@ def _chunk_overlap_sums(x, lab_c, L, moment_weights, *, boxsize, r_bins, bins2, 
     for t in range(T):
         own[t] = _scatter_sum(n_jk, lab_c, own_vals[t].reshape(G, n_r * n_2))
     return tot, own
+
+
+def _chunk_kernel_sums(x, lab_c, L, A, kernels, *, boxsize, r_bins, bins2, reflect, rp_cut):
+    """``_chunk_overlap_sums`` for r-mu combinations that each carry their own height kernel: the
+    sky factors A of combination t are contracted with the line-of-sight factors of kernel t. The
+    line-of-sight factors are computed once per distinct kernel."""
+    G = len(x)
+    n_jk = L ** 3
+    n_r, n_2 = len(r_bins) - 1, len(bins2) - 1
+    T = A.shape[1]
+    Q = A.shape[-1]
+    col_own, iz_own = lab_c // L, lab_c % L
+    g = np.arange(G)
+    tot = np.empty((T, L * L, L, n_r, n_2))
+    own = np.zeros((T, n_jk, n_r * n_2))
+    for kernel in dict.fromkeys(kernels):
+        ts = [t for t, k in enumerate(kernels) if k == kernel]
+        los = _los_part_rmu(x, L, boxsize=boxsize, r_bins=r_bins, bins2=bins2, reflect=reflect, rp_cut=rp_cut,
+                            kernel=kernel)                                                 # (n_r, G, Q, L, n_2)
+        A_k = A[:, ts]
+        for r in range(n_r):
+            tot[ts, :, :, r] = (A_k[r].reshape(len(ts) * L * L, G * Q) @ los[r].reshape(G * Q, L * n_2)
+                                ).reshape(len(ts), L * L, L, n_2)
+        own_vals = np.einsum("rtgq,grqm->tgrm", A_k[:, :, col_own, g], los[:, g, :, iz_own])
+        for i, t in enumerate(ts):
+            own[t] = _scatter_sum(n_jk, lab_c, own_vals[i].reshape(G, n_r * n_2))
+    return tot, own
+
+
+def analytic_ed_terms(shape, axis, lab_shape, L_subboxes, *, weight_shape=None, chunk_size=None, num_nodes=1,
+                      boxsize, r_bins):
+    r"""Normalised per-realisation S_ED R_D of the 3D shape-position correlation xi_ED (union
+    deletion, infinite randoms), per r bin (a full spherical shell).
+
+    Over a full shell (r <= L/2, periodic) the integral of (a.s)^2 - 1/3 vanishes, so the
+    randoms retained around a shape galaxy give minus the integral over the deleted sub-box:
+
+        S_ED R_k = - sum_{j in S, j not in k} w_j H_jk / (W_S,k (V - V_k)),
+        H_jk     = int_{shell, x_j + s in C_k} [(a_j . s^)^2 - 1/3] d^3s,
+
+    per retained pair, as ``analytic_dr_terms`` gives S+R. With s = (rho cos phi, rho sin phi, z),
+
+        (a.s^)^2 - 1/3 = (rho^2/s^2) [(a_x^2 + a_y^2)/2 - 1/3 + (a_x^2 - a_y^2)/2 cos 2phi
+                         + a_x a_y sin 2phi] + (rho z/s^2) 2 a_z (a_x cos phi + a_y sin phi)
+                         + (z^2/s^2) (a_z^2 - 1/3),
+
+    so H is three overlap integrals of the r-mu machinery (one mu bin [-1, 1]), each with its
+    own height kernel and arc moments; the sign of a, and of s, does not matter.
+
+    Parameters
+    ----------
+    shape : ndarray (N_S, 3)
+        Shape-sample positions.
+    axis : ndarray (N_S, 3)
+        Major-axis directions (normalised here).
+    lab_shape : ndarray of int
+        Sub-box index of every shape galaxy, k = ix L^2 + iy L + iz along the three coordinates.
+    L_subboxes : int
+    weight_shape : ndarray or None
+    chunk_size : int or None
+        Galaxies per chunk (bounds peak memory; does not change the result beyond rounding).
+    num_nodes : int
+        Worker processes for the chunks, as in ``analytic_dr_terms``.
+    boxsize : float
+    r_bins : ndarray
+        Edges of the r bins; r_max <= boxsize / 2.
+
+    Returns
+    -------
+    EDR : ndarray (N_jk, n_r)
+        S_ED R_k per retained pair.
+    """
+    bins2 = np.array([-1.0, 1.0])
+    check_half_box(boxsize, r_bins, bins2, "rmu")
+    shape = np.asarray(shape, dtype=float)
+    lab_shape = np.asarray(lab_shape, dtype=int)
+    ws = np.ones(len(shape)) if weight_shape is None else np.asarray(weight_shape, dtype=float)
+    n_jk = L_subboxes ** 3
+    V = boxsize ** 3
+    Vk = V / n_jk
+    if chunk_size is None:
+        # three line-of-sight tables and five arc moments instead of one and three
+        chunk_size = max(1, _chunk_size(L_subboxes, r_bins, bins2, "rmu", boxsize) // 3)
+    kernels, moment_weights = _ed_moment_weights(axis, ws)
+    sums = _retained_overlap_sums(shape, lab_shape, L_subboxes, moment_weights, boxsize=boxsize, r_bins=r_bins,
+                                  bins2=bins2, binning="rmu", reflect=False, rp_cut=0.0, chunk_size=chunk_size,
+                                  num_nodes=int(num_nodes or 1), kernels=kernels)
+    H = (sums[0] + sums[1] + sums[2])[:, :, 0]
+    Wsk = (ws.sum() - np.bincount(lab_shape, weights=ws, minlength=n_jk))[:, None]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(Wsk > 0, -H / (Wsk * (V - Vk)), 0.0)
 
 
 def analytic_dr_terms(pos, shape, theta, e, lab_pos, lab_shape, L_subboxes, *, weight=None, weight_shape=None,

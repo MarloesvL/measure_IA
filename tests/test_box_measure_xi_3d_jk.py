@@ -9,7 +9,8 @@ Milestone 3 of the 3D alignment work (plans/3D_ALIGNMENT_PLAN.md): the jackknife
   2. Uncorrected RR (jk_edge_correction=False): the shell count in V (1 - 1/N_jk) with
      the retained weight sums
   3. Edge correction: exact union RR for gg / g+ / ++, the gg DR and RD terms against the
-     independent reference in box_jk_reference, the pair means untouched
+     independent reference in box_jk_reference, the g+ shape-random term S_ED R (M4) against
+     an explicit random catalogue, the pair means untouched
   4. Backends brute == tree == multiprocessing; 'gg' == the gg of 'all'; the full-sample
      datasets equal the num_jk = 0 measurement
   5. Covariance: mean, errors and covariance written for every group, as the realisations give
@@ -157,6 +158,58 @@ def test_gg_random_terms_against_the_reference(cat, corrected):
         RR = corrected[jk("3d/xi_gg", k, "_RR")]
         RD_k, SR_k = corrected[jk("3d/xi_gg", k, "_RD")], corrected[jk("3d/xi_gg", k, "_SR")]
         np.testing.assert_allclose(corrected[jk("3d/xi_gg", k)], (DD - RD_k - SR_k + RR) / RR, rtol=1e-12)
+
+
+def test_g_plus_shape_random_term(cat, corrected, uncorrected):
+    """xi_ED,k = (S_ED D_k - S_ED R_k) / RR_k with S_ED R_k = N_k x analytic_ed_terms (M4); without the
+    correction there is no random term."""
+    lp, ls = _labels(cat["Position"]), _labels(cat["Position_shape_sample"])
+    EDR = box_jk_analytic.analytic_ed_terms(cat["Position_shape_sample"], cat["Axis_Direction"], ls, L_SUB,
+                                            weight_shape=cat["weight_shape_sample"], boxsize=L, r_bins=R_BINS)
+    assert np.abs(EDR).max() > 0
+    for k in range(NUM_JK):
+        n_pairs = cat["weight"][lp != k].sum() * cat["weight_shape_sample"][ls != k].sum()
+        SR = corrected[jk("3d/xi_g_plus", k, "_SR")]
+        np.testing.assert_allclose(SR, n_pairs * EDR[k], rtol=1e-12)
+        SD, RR = corrected[jk("3d/xi_g_plus", k, "_SD")], corrected[jk("3d/xi_g_plus", k, "_RR")]
+        np.testing.assert_allclose(corrected[jk("3d/xi_g_plus", k)], (SD - SR) / RR, rtol=1e-12)
+        np.testing.assert_array_equal(SD, uncorrected[jk("3d/xi_g_plus", k, "_SD")])
+        assert jk("3d/xi_g_plus", k, "_SR") not in uncorrected
+
+
+def test_g_plus_shape_random_term_matches_explicit_randoms(tmp_path):
+    """The analytic S_ED R_k against an explicit uniform random catalogue counted with the package's own
+    union-deletion jackknife (positions = randoms): per retained pair, (S_ED R_k counted) / (N_R,k W_S,k).
+    The randoms' own shot noise (each shell's sum fluctuates around zero) sets the tolerance; in the outer
+    bins the term itself is many sigma, so a zero term would fail."""
+    rng = np.random.default_rng(5)
+    box, sep, nr, n_s, n_ran = 60.0, [2.0, 30.0], 4, 150, 150_000
+    shape = rng.uniform(0, box, (n_s, 3))
+    axis = rng.normal(size=(n_s, 3))
+    ws = rng.uniform(0.5, 1.5, n_s)
+    ran = rng.uniform(0, box, (n_ran, 3))
+    p = tmp_path / "ran.hdf5"
+    MeasureIABox({"Position": ran, "Position_shape_sample": shape, "Axis_Direction": axis,
+                  "weight": np.ones(n_ran), "weight_shape_sample": ws}, str(p), boxsize=box, separation_limits=sep,
+                 num_bins_r=nr).measure_xi_3d("r", "g+", num_jk=NUM_JK, temp_file_path=str(tmp_path),
+                                              jk_edge_correction=False)
+    out = _read(p)
+    r_bins = np.logspace(np.log10(sep[0]), np.log10(sep[1]), nr + 1)
+    lab = lambda x: (np.floor(x / (box / L_SUB)).astype(int) @ [L_SUB ** 2, L_SUB, 1])
+    ls, lr = lab(shape), lab(ran)
+    n_ran_k = n_ran - np.bincount(lr, minlength=NUM_JK)
+    w_s_k = ws.sum() - np.bincount(ls, weights=ws, minlength=NUM_JK)
+    counted = np.array([out[f"3d/xi_g_plus/r_jk{NUM_JK}/r_{k}_SD"] for k in range(NUM_JK)])
+    counted /= (n_ran_k * w_s_k)[:, None]
+    analytic = box_jk_analytic.analytic_ed_terms(shape, axis, ls, L_SUB, weight_shape=ws, boxsize=box, r_bins=r_bins)
+    # shot noise of the counted sum: var ~ sum_j w_j^2 n_R V_b <((a.s^)^2 - 1/3)^2> = ... x 4/45
+    V_b = 4 * np.pi / 3 * np.diff(r_bins ** 3)
+    w2 = np.array([(ws[ls != k] ** 2).sum() for k in range(NUM_JK)])
+    sigma = np.sqrt(w2[:, None] * (n_ran_k / box ** 3)[:, None] * V_b[None] * 4 / 45) / (n_ran_k * w_s_k)[:, None]
+    z = (counted - analytic) / sigma
+    assert np.all(np.abs(z) < 4) and np.sqrt(np.mean(z ** 2)) < 2
+    # the term changes sign between realisations; over them it is far above the noise in the outer bin
+    assert np.sqrt(np.mean((analytic[:, -1] / sigma[:, -1]) ** 2)) > 5
 
 
 def test_pair_means_are_not_corrected(corrected, uncorrected):
