@@ -7,7 +7,8 @@ from .measure_m_box import MeasureMultipolesBox
 from .measure_jackknife import MeasureJackknife
 from .measure_galaxy_box import MeasureGalaxyContributionsBox
 from .check_input import CheckInput
-from .measure_IA_base import W_PRODUCTS, M_PRODUCTS, CORR_TYPES, SHAPE_SHAPE_CORR_TYPES
+from .measure_IA_base import (W_PRODUCTS, M_PRODUCTS, CORR_TYPES, SHAPE_SHAPE_CORR_TYPES, CORR_TYPES_3D,
+							  SHAPE_SHAPE_CORR_TYPES_3D)
 from . import worker_pool
 
 
@@ -70,20 +71,25 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 		positions_shape_sample_name : str, optional
 			Name of the key in the data dictionary that contains the positions of the shape sample.
 		axis_direction_name : str, optional
-			Name of the key in the data dictionary that contains the axis direction vectors of the shape sample.
+			Name of the key in the data dictionary that contains the axis direction vectors of the shape sample:
+			projected, shape (M, 2), for the projected statistics (measure_xi_w, measure_xi_multipoles,
+			measure_galaxy_contributions), or 3D, shape (M, 3), for the 3D statistics (measure_xi_3d). One object
+			holds one kind; use two objects to measure both.
 		axis_ratio_name : str, optional
-			Name of the key in the data dictionary that contains the axis ratios of the shape sample.
+			Name of the key in the data dictionary that contains the axis ratios of the shape sample. Required
+			with projected axes; optional (and unused) with 3D axes.
 		axis_direction_density_sample_name : str, optional
 			Name of the key in the data dictionary that contains the axis direction vectors of the **density**
-			sample. Only needed for shape-shape ('++') correlations, which require shapes on both members of a
-			pair; leave it out for 'g+', 'gg' or 'both'. Must be supplied together with
-			`axis_ratio_density_sample_name`.
+			sample. Only needed for shape-shape ('++', and 'EE' in 3D) correlations, which require shapes on both
+			members of a pair; leave it out otherwise. Same dimension as the shape sample's axes. With projected
+			axes it must be supplied together with `axis_ratio_density_sample_name`; with 3D axes the axis ratios
+			are optional.
 		axis_ratio_density_sample_name : str, optional
 			Name of the key in the data dictionary that contains the axis ratios of the **density** sample.
 			See `axis_direction_density_sample_name`.
 		line_of_sight_index_name : str, optional
 			Name of the key in the data dictionary that contains the column index of the line of sight in the
-			position vectors.
+			position vectors. Required with projected axes; optional (and unused) with 3D axes.
 		weight_density_sample_name : str, optional
 			Name of the key in the data dictionary that contains the weights of the density sample.
 		weight_shape_sample_name : str, optional
@@ -127,17 +133,24 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 		if output_file_name is not None:
 			self.check_paths([output_file_name])
 		if data is not None:
-			self.check_dict(data, [positions_density_sample_name, positions_shape_sample_name, axis_direction_name,
-								   axis_ratio_name, line_of_sight_index_name])
-			self.check_type_input_data(data,
-									   (positions_density_sample_name, positions_shape_sample_name, axis_direction_name,
-										axis_ratio_name, line_of_sight_index_name))
+			# 3D axes (M, 3) feed measure_xi_3d, which uses neither the axis ratios nor a line of
+			# sight, so those two keys are only required for projected axes (M, 2)
+			axis_dir = data.get(axis_direction_name)
+			is_3d = isinstance(axis_dir, np.ndarray) and axis_dir.ndim == 2 and axis_dir.shape[1] == 3
+			required = [positions_density_sample_name, positions_shape_sample_name, axis_direction_name]
+			if not is_3d:
+				required += [axis_ratio_name, line_of_sight_index_name]
+			self.check_dict(data, required)
+			self.axis_dim = self.check_type_input_data(
+				data, (positions_density_sample_name, positions_shape_sample_name, axis_direction_name,
+					   axis_ratio_name, line_of_sight_index_name))
 			# optional, and only used by shape-shape correlations
 			self.has_density_sample_shapes = self.check_density_sample_shapes(
 				data, (positions_density_sample_name, axis_direction_density_sample_name,
-					   axis_ratio_density_sample_name), "box")
+					   axis_ratio_density_sample_name), "box", axis_dim=self.axis_dim)
 			data = self.rename_input_keys(data, self._input_name_map)
 		else:
+			self.axis_dim = None
 			self.has_density_sample_shapes = False
 		super().__init__(data, output_file_name, simulation, snapshot, separation_limits, num_bins_r, num_bins_pi,
 						 pi_max, boxsize, periodicity, binning)
@@ -178,6 +191,56 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 				f"Unknown ellipticity {ellipticity!r}. Choose from ['distortion', 'ellipticity'].")
 		if not (isinstance(num_jk, (int, np.integer)) and not isinstance(num_jk, bool) and num_jk >= 0):
 			raise ValueError(f"num_jk must be an integer >= 0, got {num_jk!r}.")
+
+	def _require_projected_axes(self, method):
+		"""Refuses a projected measurement on a catalogue built with 3D axis directions.
+
+		The projected statistics need projected (M, 2) axes, axis ratios and a line of sight, and
+		3D axes cannot stand in for them: projecting a 3D shape needs the full shape (all three
+		axes and both axis ratios), not just the major axis."""
+		if getattr(self, "axis_dim", 2) == 3:
+			raise ValueError(
+				f"{method} measures projected statistics and needs projected (M, 2) axis directions, "
+				f"but this object was built with 3D (M, 3) axes. Use measure_xi_3d for the 3D statistics, "
+				f"or build a separate MeasureIABox with the projected axes, axis ratios and line of sight.")
+
+	def _validate_measure_3d_options(self, corr_type, num_jk, jk_edge_correction):
+		"""Validates the options of ``measure_xi_3d`` before any pair counting.
+
+		Returns the cube root of ``num_jk`` (the number of sub-boxes per side; 0 without
+		jackknife) and whether the analytic edge correction applies to the realisations."""
+		if self.data is None:
+			raise ValueError("measure_xi_3d needs a data dictionary; this object was built with data=None.")
+		if "RA" in self.data:
+			raise TypeError("Given data is lightcone data (contains 'RA'). The 3D statistics are box-only.")
+		if self.axis_dim != 3:
+			raise ValueError(
+				"measure_xi_3d needs 3D (M, 3) axis directions, but this object was built with projected (M, 2) "
+				"axes. Build a MeasureIABox with the 3D major axes as the axis directions.")
+		if corr_type not in CORR_TYPES_3D:
+			raise ValueError(f"Unknown corr_type {corr_type!r} for measure_xi_3d. Choose from {list(CORR_TYPES_3D)}.")
+		if corr_type in SHAPE_SHAPE_CORR_TYPES_3D and not self.has_density_sample_shapes:
+			raise ValueError(
+				f"corr_type={corr_type!r} correlates the shapes of both samples, so the density sample needs "
+				f"shapes of its own. Supply 'Axis_Direction_density_sample' as an (N, 3) array (or the name you "
+				f"gave the constructor).")
+		if not (isinstance(num_jk, (int, np.integer)) and not isinstance(num_jk, bool) and num_jk >= 0):
+			raise ValueError(f"num_jk must be an integer >= 0, got {num_jk!r}.")
+		if not isinstance(jk_edge_correction, (bool, np.bool_)):
+			raise TypeError(f"jk_edge_correction must be True or False, got {jk_edge_correction!r}.")
+		L = 0
+		if num_jk > 0:
+			L, exact = sympy.integer_nthroot(num_jk, 3)
+			if not exact:
+				raise ValueError(f"Use x^3 as input for num_jk, with x an int; got {num_jk}.")
+			self.check_jackknife_max_separation(num_jk, self.boxsize, self.r_max, self.num_bins_r)
+		# The pair-mean ED / EE realisations involve no randoms, so only the RR-normalised ones
+		# (gg, g+, ++) are edge-corrected, and only they need r_max within half the box.
+		edge_correction = bool(jk_edge_correction and num_jk > 0 and corr_type not in ("ED", "EE"))
+		if edge_correction:
+			from .box_jk_analytic import check_half_box
+			check_half_box(self.boxsize, self.r_bins, np.array([-1.0, 1.0]), "rmu")
+		return L, edge_correction
 
 	def _box_jk_edge_correction_applies(self, jk_edge_correction, num_jk, corr_type, kind):
 		"""Validates ``jk_edge_correction`` and returns whether the analytic edge correction of the
@@ -242,6 +305,7 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			by-product are left uncorrected. False reproduces the previous behaviour. Default is True.
 
 		"""
+		self._require_projected_axes("measure_xi_w")
 		self._validate_measure_options(corr_type, ellipticity, num_jk,
 									   getattr(self, "has_density_sample_shapes", False))
 
@@ -379,6 +443,7 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			half the box. Only the jackknife realisations change; the full-sample measurement is
 			identical. False reproduces the previous behaviour.
 		"""
+		self._require_projected_axes("measure_xi_multipoles")
 		self._validate_measure_options(corr_type, ellipticity, num_jk,
 									   getattr(self, "has_density_sample_shapes", False))
 		# tells pair_kernel (via the backends) to accumulate the shape-shape products too;
@@ -481,6 +546,58 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			self._measure_multipoles(corr_type=corr_type, dataset_name=dataset_name, return_output=False)
 
 		return
+
+	def measure_xi_3d(self, dataset_name, corr_type, num_jk=0, temp_file_path=None, masks=None, chunk_size=1000,
+					  jk_edge_correction=True):
+		r"""Measures the 3D alignment statistics in bins of 3D separation r, including jackknife covariance if
+		desired. Box only; needs 3D (M, 3) axis directions.
+
+		For a shape galaxy with unit 3D major axis $\hat{a}$, a density galaxy in direction $\hat{r}$ and pair
+		weight $w$, the pair sums are $S_{ED}(r) = \sum w [(\hat{a} \cdot \hat{r})^2 - 1/3]$ and, with axes on
+		the density sample too, $S_{EE}(r) = \sum w [(\hat{a}_1 \cdot \hat{a}_2)^2 - 1/3]$. RR is the analytic
+		periodic-box pair count of the spherical shell.
+
+		Parameters
+		----------
+		dataset_name : str
+			Name of the dataset in the output file.
+		corr_type : str
+			Which statistics to measure:
+
+			- 'gg': $\xi_{gg}(r) = DD/RR - 1$.
+			- 'g+': $\xi_{ED}(r) = S_{ED}/RR$. An orientation statistic: no ellipticity amplitude and no
+			  responsivity, unlike the projected g+.
+			- '++': $\xi_{EE}(r) = S_{EE}/RR$. Needs axis directions on the density sample.
+			- 'both': 'gg' and 'g+'.
+			- 'ED': the pair-weighted mean $ED(r) = S_{ED}/DD$ (halotools ``ed_3d``).
+			- 'EE': the pair-weighted mean $EE(r) = S_{EE}/DD$ (halotools ``ee_3d``). Needs axis directions on
+			  the density sample.
+			- 'all': all five.
+		num_jk : int, optional
+			Number of jackknife regions (x^3, with x an int) for the covariance. Default is 0 (no covariance).
+		temp_file_path : str, NoneType or bool, optional
+			Path to where the data is temporarily stored, as in measure_xi_multipoles. False selects the brute
+			backend.
+		masks : dict or NoneType, optional
+			Masks in the same form as the data dictionary. Default is None.
+		chunk_size : int, optional
+			Size of the chunks of data sent to each multiprocessing node.
+		jk_edge_correction : bool, optional
+			If True (default), the RR-normalised jackknife realisations ('gg', 'g+', '++') use the exact union
+			RR, and the 'g+' realisations also the shape-random term that removing a sub-box introduces.
+			Requires r_max to be at most half the box. The pair-mean 'ED' / 'EE' realisations involve no randoms
+			and need no correction.
+
+		Notes
+		-----
+		Output groups (under the snapshot group): '3d/xi_gg', '3d/xi_g_plus', '3d/xi_plus_plus', '3d/ED' and
+		'3d/EE'. See plans/3D_ALIGNMENT_PLAN.md.
+		"""
+		masks = self.rename_input_keys(masks, self._input_name_map)
+		L, edge_correction = self._validate_measure_3d_options(corr_type, num_jk, jk_edge_correction)
+		raise NotImplementedError(
+			"measure_xi_3d: the options are validated, but the counting and reduction are not implemented yet "
+			"(plans/3D_ALIGNMENT_PLAN.md, milestones 1-4).")
 
 
 if __name__ == "__main__":

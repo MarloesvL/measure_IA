@@ -271,6 +271,10 @@ class MeasureGalaxyContributionsBox:
         """
         if self.data is not None and "RA" in self.data:
             raise TypeError("Given data is lightcone data (contains 'RA'). Use MeasureIALightcone instead.")
+        # a mixin: the guard lives on MeasureIABox, which is what this is used through
+        require_projected = getattr(self, "_require_projected_axes", None)
+        if require_projected is not None:
+            require_projected("measure_galaxy_contributions")
         if statistic not in _STATISTICS:
             raise ValueError(f"Unknown statistic {statistic!r}. Choose from {list(_STATISTICS)}.")
         if ellipticity not in ('distortion', 'ellipticity'):
