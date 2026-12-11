@@ -1,7 +1,7 @@
 # 3D alignment statistics (ED / EE) for periodic boxes: plan
 
-Status: **plan only, December 2026.** No code has been written. Branch: `feature/3d-alignment`
-(off `dev` at 9199028).
+Status: **implemented, December 2026** (milestones M0–M6, one commit each), in PR #94 into `dev`. Branch:
+`feature/3d-alignment` (off `dev` at 9199028). Follow-up: #95 (`ReadData` for the `3d/` groups).
 Context: this comes before the projected 3PCF; see `prototypes/threept/README.md` on
 `feature/threept-prototype` for why.
 
