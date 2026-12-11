@@ -6,6 +6,7 @@ from .measure_w_box import MeasureWBox
 from .measure_m_box import MeasureMultipolesBox
 from .measure_jackknife import MeasureJackknife
 from .measure_galaxy_box import MeasureGalaxyContributionsBox
+from .measure_3d_box import Measure3DBox
 from .check_input import CheckInput
 from .measure_IA_base import (W_PRODUCTS, M_PRODUCTS, CORR_TYPES, SHAPE_SHAPE_CORR_TYPES, CORR_TYPES_3D,
 							  SHAPE_SHAPE_CORR_TYPES_3D)
@@ -13,7 +14,7 @@ from . import worker_pool
 
 
 class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, MeasureMBoxJackknife, MeasureJackknife,
-				   MeasureGalaxyContributionsBox, CheckInput):
+				   MeasureGalaxyContributionsBox, Measure3DBox, CheckInput):
 	r"""Manages the IA correlation function measurement methods used in the MeasureIA package based on speed and input.
 	This class is used to call the methods that measure $w_{gg}$, $w_{g+}$ and multipoles for simulations in cartesian
 	coordinates. Depending on the input parameters, various correlations incl covariance estimates are measured for
@@ -547,6 +548,7 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 
 		return
 
+	@worker_pool.pooled
 	def measure_xi_3d(self, dataset_name, corr_type, num_jk=0, temp_file_path=None, masks=None, chunk_size=1000,
 					  jk_edge_correction=True):
 		r"""Measures the 3D alignment statistics in bins of 3D separation r, including jackknife covariance if
@@ -595,9 +597,39 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 		"""
 		masks = self.rename_input_keys(masks, self._input_name_map)
 		L, edge_correction = self._validate_measure_3d_options(corr_type, num_jk, jk_edge_correction)
-		raise NotImplementedError(
-			"measure_xi_3d: the options are validated, but the counting and reduction are not implemented yet "
-			"(plans/3D_ALIGNMENT_PLAN.md, milestones 1-4).")
+		# read by the backends, and by the multiprocessing workers through the pickled self
+		self._corr_type_3d = corr_type
+
+		if temp_file_path == False:
+			temp_storage = False
+			temp_file_path = None
+		else:
+			temp_storage = True
+		if temp_storage and temp_file_path == None:
+			raise ValueError(
+				"Input temp_file_path for faster computation. Do not want to save data temporarily? Input "
+				"temp_file_path=False.")
+
+		if num_jk > 0:
+			raise NotImplementedError(
+				"measure_xi_3d: the jackknife is not implemented yet (plans/3D_ALIGNMENT_PLAN.md, milestones 3-4).")
+
+		if corr_type == "gg":  # DD-only pair counting, reads no shapes
+			if self.num_nodes > 1 and temp_storage:
+				self._count_pairs_xi_r_3d_box_multiprocessing(dataset_name, temp_file_path, masks=masks,
+															  chunk_size=chunk_size, num_nodes=self.num_nodes)
+			elif temp_storage:
+				self._count_pairs_xi_r_3d_box_tree(dataset_name, masks=masks)
+			else:
+				self._count_pairs_xi_r_3d_box_brute(dataset_name, masks=masks)
+		elif self.num_nodes > 1 and temp_storage:
+			self._measure_xi_r_3d_box_multiprocessing(dataset_name, temp_file_path, masks=masks,
+													  chunk_size=chunk_size, num_nodes=self.num_nodes)
+		elif temp_storage:
+			self._measure_xi_r_3d_box_tree(dataset_name, masks=masks)
+		else:
+			self._measure_xi_r_3d_box_brute(dataset_name, masks=masks)
+		return
 
 
 if __name__ == "__main__":
