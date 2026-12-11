@@ -137,6 +137,34 @@ also exercises measureia's auto path (`num_overlap` detects the full overlap;
   dependence also affects `ii_minus_3d` and `gi_minus_projected`, while the
   `orientations1` slip is confined to `ii_minus_projected`.
 
+### Box 3D ED / EE / ξ_gg vs halotools (`run_box_3d_halotools.py`)
+
+Compares `MeasureIABox.measure_xi_3d(corr_type='all')` against
+`halotools.mock_observables.ia_correlations.ed_3d` and `ee_3d` (the pair means
+ED(r), EE(r)) and `halotools.mock_observables.tpcf` (ξ_gg(r), cross term only,
+natural estimator with analytic randoms), on the 3D radial-alignment mock
+(`measureia.mocks.radial_alignment_box_mock_3d(density_shapes=True)`: the same
+positions as the projected mock, satellites' 3D major axes pointing at their
+central plus isotropic noise). Shape sample = satellites, density sample =
+centrals + satellites with their own 3D axes.
+
+- **No conversion factor.** Both codes define
+  ED = Σ w_i w_j (â_i·r̂_ij)² / Σ w_i w_j − 1/3 and likewise EE, so they
+  are compared directly, unweighted and with per-galaxy weights on both samples.
+  `num_overlap=0` states halotools' N₁·N₂ RR convention for ξ_gg (it does not
+  touch the pair means). The satellites' self-pairs, at zero separation, are
+  outside every bin in both codes.
+- **Result** (halotools 0.9.4, 2026-12-11): ED, EE (unweighted and weighted)
+  and ξ_gg agree to ≤ 6×10⁻¹⁴ absolute in all twelve bins — machine
+  precision. Enforced at `rtol=1e-10` in `tests/test_validation_references.py`
+  (`TestBox3DAgainstHalotools`), with guards that the weights change the result,
+  that ED and EE are clearly positive on one-halo scales, and that
+  ξ_ED = ED (1 + ξ_gg).
+- Toy catalogues with an exactly known answer (perfectly aligned
+  central-satellite pairs for ED, "twins" for EE), an isotropic null and the
+  jackknife significance of the signal are in
+  `tests/test_box_measure_xi_3d_validation.py`.
+
 ### Lightcone w_gg / w_g+ vs treecorr (`run_lightcone_treecorr.py`)
 
 Compares `MeasureIALightcone.measure_xi_w` ('galaxies' estimator) against

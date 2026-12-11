@@ -124,6 +124,83 @@ def radial_alignment_box_mock(
 	return mock
 
 
+def radial_alignment_box_mock_3d(
+		n_centrals=300,
+		n_sat=8,
+		boxsize=205.0,
+		sigma_sat=2.0,
+		alignment_scatter=0.2,
+		seed=42,
+		density_shapes=False,
+):
+	"""Generate a periodic-box mock with radially aligned satellites and 3D major axes, for the 3D
+	alignment statistics (``MeasureIABox.measure_xi_3d``).
+
+	The same layout as ``radial_alignment_box_mock``: centrals uniform in the box, satellites with
+	Gaussian offsets around them. Each satellite's 3D major axis is the unit vector from its central
+	to it plus isotropic noise, a = normalise(r_hat + alignment_scatter * g) with g a standard normal
+	3-vector, so a central-satellite pair has (a . r_hat)^2 = 1 when ``alignment_scatter`` is 0. No
+	axis ratio or line of sight is included: both are optional for 3D axes.
+
+	This is a separate function, with its own random stream, so ``radial_alignment_box_mock`` stays
+	byte-for-byte as before.
+
+	Parameters
+	----------
+	n_centrals : int, optional
+		Number of central galaxies (positions uniform in the box).
+	n_sat : int, optional
+		Number of satellites per central.
+	boxsize : float, optional
+		Periodic box size in Mpc/h.
+	sigma_sat : float, optional
+		Standard deviation (Mpc/h) of the Gaussian satellite offsets around their central.
+	alignment_scatter : float, optional
+		Amplitude of the isotropic noise added to the radial direction before normalising. 0 gives
+		perfect radial alignment.
+	seed : int, optional
+		Seed for the random generator; fixes the full catalogue.
+	density_shapes : bool, optional
+		If True, also give the density sample (centrals followed by satellites) 3D axes, as
+		"Axis_Direction_density_sample": the satellites reuse their shape-sample axes and the
+		centrals get isotropic random ones, as in ``radial_alignment_box_mock``.
+
+	Returns
+	-------
+	dict
+		Data dictionary in the MeasureIABox input format: "Position" (centrals + satellites, the
+		density sample), "Position_shape_sample" (satellites), "Axis_Direction" ((N, 3) unit vectors),
+		plus the extras "central_index" (each satellite's row in "Position"), "boxsize" and "seed".
+
+	"""
+	rng = np.random.default_rng(seed)
+	n_sats_total = n_centrals * n_sat
+
+	centrals = rng.uniform(0.0, boxsize, (n_centrals, 3))
+	offsets = rng.normal(0.0, sigma_sat, (n_sats_total, 3))
+	satellites = (np.repeat(centrals, n_sat, axis=0) + offsets) % boxsize
+
+	# unwrapped offsets, so periodic wrapping cannot flip the direction
+	norm = np.sqrt(np.sum(offsets ** 2, axis=1))
+	norm[norm < 1e-12] = 1e-12
+	direction = offsets / norm[:, None] + alignment_scatter * rng.normal(size=(n_sats_total, 3))
+	direction /= np.sqrt(np.sum(direction ** 2, axis=1))[:, None]
+
+	mock = {
+		"Position": np.vstack([centrals, satellites]),
+		"Position_shape_sample": satellites,
+		"Axis_Direction": direction,
+		"central_index": np.repeat(np.arange(n_centrals), n_sat),
+		"boxsize": boxsize,
+		"seed": seed,
+	}
+	if density_shapes:
+		direction_c = rng.normal(size=(n_centrals, 3))
+		direction_c /= np.sqrt(np.sum(direction_c ** 2, axis=1))[:, None]
+		mock["Axis_Direction_density_sample"] = np.vstack([direction_c, direction])
+	return mock
+
+
 def halotools_inputs(mock, ellipticity="distortion"):
 	"""Convert a radial-alignment mock to halotools ia_correlations inputs.
 
