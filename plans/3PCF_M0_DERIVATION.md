@@ -22,11 +22,39 @@ Box, line of sight z. Vertex i is a shape galaxy, legs j and k are density galax
 - **Shape:** ε_i = e_i e^{2iβ_i}, with β_i the projected axis angle (the same e(q) as the 2-point code).
 - **×-projection (P24 Eq. 9):** the vertex shape is projected on the bisector ζ = (φ_j + φ_k)/2, so
   each triplet carries ε_i e^{−2iζ} = ε_i e^{−i(φ_j+φ_k)}.
-- **Sign:** no minus sign, so radial alignment is positive, as in measureia's g+. P24 and V26 use
-  −ε e^{−2iζ} (tangential positive), so their numbers have the opposite sign.
+- **Sign (also the implementation's, §1a):** no minus sign, so radial alignment is positive, as
+  in measureia's g+. P24 and V26 use −ε e^{−2iζ} (tangential positive).
 - **Multipoles (P24 Eq. 20 convention):** Z(θ) = (1/2π) Σ_n Z_n e^{inθ}, with
 
       Z_n(r₁, r₂) = Σ_i Σ_{j∈r₁} Σ_{k∈r₂, k≠j} ε_i w_j w_k e^{−i(φ_j+φ_k)} e^{−in(φ_k−φ_j)}.
+
+## 1a. Sign conventions of the implementation (decided after M0)
+
+**The implementation uses the M0 convention: each triplet carries ε e^{−2iζ} = e₊ − i e×,
+TreeCorr's sign** (user decision, December 2026; briefly e₊ + i e× before that, never committed).
+Here:
+
+- ε = e e^{2iβ} = e (a₀ + i a₁)², with a the unit projected major axis in the
+  (not_LOS[0], not_LOS[1]) frame;
+- e₊ = e cos 2(ζ − β) is radial-positive and e× = e sin 2(ζ − β), the package's 2-point
+  definitions (`MeasureIABase.get_ellipticity_from_direction`);
+- ζ = (φ_j + φ_k)/2 is the bisector, and θ = φ_k − φ_j is counter-clockwise in the same frame.
+
+So:
+
+| quantity | value |
+|---|---|
+| Re Γ | + component, radial positive (the sign of w_g+) |
+| Im Γ | **minus** the × component, i.e. opposite to the package's w_g× sign |
+| factorised multipoles | SDD_n = Σ w ε W_{n−1}(r₁) W_{−n−1}(r₂) |
+| j = k self-term | Σ w ε w_j² e^{−2iφ_j} |
+| two-point sum | SD(r) = Σ w ε W₋₂ = S+D − i S×D in one Π slab |
+| random first leg (SRD) | n = +1, n̄ V_cyl(r₁) SD(r₂) |
+| random second leg (SDR) | n = −1, n̄ V_cyl(r₂) SD(r₁) |
+| TreeCorr GNN, `LogMultipole`, g1 + i g2 = ε | equal, no conjugation or sign change (tested) |
+| V26 / P24 (−ε e^{−2iζ}, tangential positive) | −1 × theirs, real and imaginary parts alike |
+
+Radial alignment gives Re Γ > 0. ggg is unaffected. In §2–§3 below, g(r) is the same sum as SD(r).
 
 ## 2. Factorisation and self-terms
 

@@ -42,13 +42,21 @@ randoms) and passes toy-box checks; it must pass M3b before it ships.
   (Eq. 5 and Eq. 17). The vertex shape is projected on the bisector of the two legs, with phase
   e^{−i(φ_j+φ_k)}. V26 calls this "naturally aligned with the multipole basis", and it is
   converted to the centroid projection by a phase factor (Porth et al. 2024).
-- **Sign:** measureia's radial-positive IA convention. V26 uses tangential-positive
-  (DS = −Σ ε_c e^{−2iφ}, Eq. 15; its b_K < 0), so a comparison with V26 flips the sign.
+- **Sign (decided after M0): TreeCorr's.** Each triplet carries **ε e^{−2iζ} = e₊ − i e×**
+  about the bisector, with ε = e e^{2iβ} and the package's 2-point e₊ = e cos 2(ζ − β) (radial
+  positive) and e× = e sin 2(ζ − β). So:
+  - Re Γ is the + component, with the sign of w_g+; radial alignment gives Re Γ > 0;
+  - Im Γ is **minus** the × component, opposite to the package's w_g× sign;
+  - our multipoles equal TreeCorr's GNN `LogMultipole` multipoles with g = ε exactly (tested);
+  - V26 / P24 (−ε e^{−2iζ}, tangential positive, V26's b_K < 0) are −1 times ours.
+
+  Full table: `plans/3PCF_M0_DERIVATION.md` §1a. The sign is stated in the kernel docstring, locked
+  by tests, and documented for users in M5.
 
 With the ×-projection the multipoles factorise per vertex as
 
     W_m(i, r) = Σ_{j ∈ r} w_j e^{i m φ_j}                         (per vertex, per r bin)
-    G_n(r₁, r₂)   = Σ_i ε_i W_{n−1}(i, r₁) W_{−n−1}(i, r₂)   −  [j = k terms, r₁ = r₂ only]
+    G_n(r₁, r₂)   = Σ_i w_i ε_i W_{n−1}(i, r₁) W_{−n−1}(i, r₂)   −  [j = k terms, r₁ = r₂ only]
     DDD_n(r₁, r₂) = Σ_i w_i W_n(i, r₁) W_{−n}(i, r₂)         −  [j = k terms]
 
 The prototype used the leg-j projection, where the indices are (n−2, −n). It checked those
@@ -73,8 +81,9 @@ moment of zero-mean fields is the connected third cumulant. (This is our argumen
 uniform randoms, a random leg contributes W^R_m(i, r) = n̄ V_cyl(r) δ_{m0}, with
 V_cyl(r) = π(r_hi² − r_lo²) · 2Π_max: only the monopole survives. In the ×-projection:
 
-- **SRD** (random on leg 1) survives only at **n = +1**. It equals n̄ V_cyl(r₁) Σ_i ε_i W_{−2}(i, r₂).
-- **SDR** (random on leg 2) survives only at **n = −1**. It equals n̄ V_cyl(r₂) Σ_i ε_i W_{−2}(i, r₁).
+- **SRD** (random on leg 1) survives only at **n = +1**. It equals n̄ V_cyl(r₁) SD(r₂), with
+  SD(r) = Σ_i w_i ε_i W_{−2}(i, r) = S+D − i S×D in one Π slab.
+- **SDR** (random on leg 2) survives only at **n = −1**. It equals n̄ V_cyl(r₂) SD(r₁).
 - **SRR** is zero (it would need n = +1 and n = −1 at once).
 - **RRR** has only n = 0: W_S n̄² V_cyl(r₁) V_cyl(r₂). Dividing by it therefore acts multipole by
   multipole (on a lightcone it would mix multipoles).
@@ -123,7 +132,7 @@ then checks every term above against an explicit random catalogue. The analogous
 | M | Content | Done when |
 |---|---|---|
 | 0 ✅ | **Derivation note** (`plans/` or `docs/`): read Porth et al. (2024); projection, estimator and random terms in multipole space, normalisation, j = k terms; a scratch check against an explicit random catalogue on a small box | every term of §3 confirmed numerically or corrected |
-| 1 | Kernel: W_m accumulation, G_n and DDD_n with self-terms, brute-force triplet reference | multipole == brute triplets to ~1e-13 on hand-built and random cases; bit-identity matrix green |
+| 1 ✅ | Kernel: W_m accumulation, G_n and DDD_n with self-terms, brute-force triplet reference | multipole == brute triplets to ~1e-13 on hand-built and random cases; bit-identity matrix green. **Done:** `src/measureia/triplet_kernel.py` (new; no existing file changed), `tests/test_triplet_kernel.py` + `tests/triplet_reference.py` (35 tests: sign locked, equal to TreeCorr GNN multipoles); 19 s single-core for gg+ at TNG300 density (86k, Π_max 20, n_max 20, 10 bins). `both` runs two neighbour searches (39 s); sharing one when the samples coincide is an M2 option |
 | 2 | Full-sample method: options validation, reduction (raw sums, analytic random terms, estimator), writer, brute / tree / mp | mp == tree == brute; output layout tests |
 | 3a | Jackknife: union deletion, no edge correction (D7) | realisation k == full measurement without sub-box k; brute == tree == mp |
 | 3b | **Validation of every analytic random term at realistic densities** (§7a): explicit randoms, null tests, convergence and accuracy of the RDD kernel, limits of validity, timing | every criterion of §7a met; results in `validation/` with a reproducible script and reference outputs |
@@ -166,7 +175,7 @@ Still open: D5, D8 (method name and output group), D9, D10, D11, D13.
 | D7 ✅ | Jackknife | none at first; union deletion without edge correction; or with an edge correction for the triplet random terms | union deletion without edge correction first (V26 also uses a plain jackknife, 192 sub-volumes thinner along the line of sight). An edge-corrected version would be new mathematics and can follow |
 | D8 | API | method name, `corr_type` names, output group | to choose (e.g. `measure_zeta_box`, corr types `ggI` / `ggg`, group `3pt/`) |
 | D9 | Binning | reuse the object's r_p bins and `pi_max`, or separate arguments on the method | defaults from the object, overridable on the method (the 3PCF grid is n_r², so fewer bins are typical) |
-| D10 | Where the kernel lives | `pair_kernel.py` (kernel refactor rule: every counting loop in one place), or a new `triplet_kernel.py` reusing its query helpers | a new module that reuses `pair_kernel`'s sample preparation and neighbour query; it is a different accumulation, not another pair weight |
+| D10 ✅ | Where the kernel lives | `pair_kernel.py` (kernel refactor rule: every counting loop in one place), or a new `triplet_kernel.py` reusing its query helpers | a new module that reuses `pair_kernel`'s sample preparation and neighbour query; it is a different accumulation, not another pair weight |
 | D11 | Performance scope | plain numpy (as the prototype) plus the worker pool; or also look at the neighbour search (50–75% of the prototype's time) | numpy plus the worker pool first; the neighbour search is shared with the 2-point code and is a separate piece of work |
 | D12 ✅ | Responsivity | divide ε by 2R, as measureia's g+; or not, as V26 | divide by 2R, for consistency with the package's 2-point g+ (then a V26 comparison needs the factor) |
 | D13 | Aperture-mass statistics | out of scope; or a later conversion from the multipoles (V26's ⟨NNM_ap⟩, via Orpheus) | out of scope for this plan; the multipole output is what such a conversion needs |
