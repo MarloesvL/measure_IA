@@ -1,6 +1,6 @@
 # Projected three-point correlations (position–position–shape) for periodic boxes: plan
 
-Status: **draft, December 2026; D1–D4 decided, D5–D13 after M0.** No code has been written. Branch:
+Status: **draft, December 2026; M0 done (`plans/3PCF_M0_DERIVATION.md`); D1–D4, D6, D7, D12 decided; D5, D8–D11, D13 open.** No code has been written. Branch:
 `feature/threept-prototype` (rebased onto `dev` after the 3D alignment merge, 53f10ac).
 Background: the prototype and design notes in `prototypes/threept/` (method, timings, the case for
 box-only). This plan turns them into milestones and lists the decisions that are still open (§6).
@@ -20,8 +20,12 @@ of N · K² for naive triplets. At TNG300-like density the prototype took 22 s a
 naive (Π_max = 20).
 
 Also produced along the way, at almost no extra cost:
-- the position-only triplet count DDD, i.e. the projected clustering 3PCF (ggg);
+- the raw position-only triplet multipoles DDD_n (ggg);
 - the analytic random terms.
+
+The **connected** ggg is not free: it needs a random-vertex term RDD that depends on the data's
+clustering. M0 §4 derives it analytically as a two-point pair sum against a tabulated kernel (no
+randoms) and passes toy-box checks; it must pass M3b before it ships.
 
 ## 2. Geometry and definitions
 
@@ -52,6 +56,8 @@ multipoles against brute-force triplets to 1.5e-15. The ×-projection only moves
 and is checked the same way in M1.
 
 ## 3. Estimator and random terms
+
+**M0 confirmed everything in this section numerically; see `plans/3PCF_M0_DERIVATION.md`.**
 
 **From V26 (Eq. 16):** Γ_ggI = S D̃ D̃ / RRR, with D̃ = D − R ("a Landy and Szalay (1993) like
 estimator"). Expanded:
@@ -104,7 +110,8 @@ then checks every term above against an explicit random catalogue. The analogous
 - **New:**
   - the multipole accumulation (W_m per vertex and per r bin, then products over modes);
   - the self-term correction;
-  - the random terms of §3;
+  - the random terms of §3, and the analytic RDD for the connected ggg (M0 §4, `rdd_analytic.py`):
+    a pair sum within s < 2 r_max, |Δz| < 2Π, against a tabulated annulus-overlap kernel;
   - the jackknife reduction (D7);
   - the conversion from multipoles to binned θ (if D5 asks for it).
 
@@ -115,39 +122,53 @@ then checks every term above against an explicit random catalogue. The analogous
 
 | M | Content | Done when |
 |---|---|---|
-| 0 | **Derivation note** (`plans/` or `docs/`): read Porth et al. (2024); projection, estimator and random terms in multipole space, normalisation, j = k terms; a scratch check against an explicit random catalogue on a small box | every term of §3 confirmed numerically or corrected |
+| 0 ✅ | **Derivation note** (`plans/` or `docs/`): read Porth et al. (2024); projection, estimator and random terms in multipole space, normalisation, j = k terms; a scratch check against an explicit random catalogue on a small box | every term of §3 confirmed numerically or corrected |
 | 1 | Kernel: W_m accumulation, G_n and DDD_n with self-terms, brute-force triplet reference | multipole == brute triplets to ~1e-13 on hand-built and random cases; bit-identity matrix green |
 | 2 | Full-sample method: options validation, reduction (raw sums, analytic random terms, estimator), writer, brute / tree / mp | mp == tree == brute; output layout tests |
-| 3 | Jackknife (scope per D7) | realisation k == full measurement without sub-box k; brute == tree == mp |
-| 4 | Validation: TreeCorr and/or Orpheus (see §7), toy catalogues with a known answer, isotropic null | agreement at the level set in §7 |
-| 5 | Docs: estimator definitions, input / output, usage, example, CHANGELOG | strict docs build |
+| 3a | Jackknife: union deletion, no edge correction (D7) | realisation k == full measurement without sub-box k; brute == tree == mp |
+| 3b | **Validation of every analytic random term at realistic densities** (§7a): explicit randoms, null tests, convergence and accuracy of the RDD kernel, limits of validity, timing | every criterion of §7a met; results in `validation/` with a reproducible script and reference outputs |
+| 4 | Validation against external codes and toy catalogues: TreeCorr (padded periodic images), possibly Orpheus, radial-alignment mocks (§7) | agreement at the level set in §7 |
+| 5 | Docs: estimator definitions (including the derivation of the analytic terms), input / output, usage, example, CHANGELOG; the jackknife caveat (no edge correction) | strict docs build |
 
 ## 6. Open decisions
 
 Each has a recommendation, but none is settled until the user decides.
 
-**Timing.** Only D1–D4 shape the M0 derivation, so they were decided before M0 (December 2026):
+**Decided** (December 2026). Before M0:
 
-- **D1: ggI + ggg.** gII and III later.
+- **D1: ggI (`gg+`) + ggg, both connected.** The ggg uses the analytic RDD (M0 §4), no randoms
+  passed in. If it fails M3b and cannot be fixed, ggg is parked. gII and III later.
 - **D2 + D4: projected legs, per-leg |Π| < Π_max integrated in one slab, third side unconstrained.**
 - **D3: the ×-projection.**
 
-The others (D5–D13) are decided after M0, when the estimator and its terms are known.
+After M0:
+
+- **D6: Γ_n plus the raw sums** (SDD_n, the n = ±1 random terms, RRR₀; DDD_n, RDD_n, the DD
+  terms for ggg).
+- **D7: union-deletion jackknife without an edge correction.** Documented as a caveat; an
+  edge-corrected version is a later piece of work.
+- **D12: divide ε by 2R,** as the 2-point g+.
+- **corr types work as for the 2-point methods:** `gg+` (V26's ggI), `ggg`, and `both`. The name
+  `gg+` follows the package's `g+`: the shape is projected relative to a separation direction (here
+  the bisector). Γ_n is complex; in the ×-projection the real part of Γ(θ) is the + component and
+  the imaginary part the × component. Final names are part of D8.
+
+Still open: D5, D8 (method name and output group), D9, D10, D11, D13.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
-| D1 | Which statistics | (a) ggI, shape at the vertex; (b) also ggg (DDD) as a product; (c) also gII and III, as in V26 | (a) + (b). gII and III factorise just as well in the ×-projection (a leg-end shape is projected on its own leg, which shifts that leg's mode index), but their random terms (RSS, RRS) are overlap integrals, not a δ_{m0}, so they are a later step |
-| D2 | Separations | projected (r_p legs, Π cut per leg) only, or also 3D-separation triangles | projected only, as V26 |
-| D3 | Shape projection | ×-projection (V26, Porth et al. 2024); relative to leg j (the prototype); triangle centroid (TreeCorr's GGG choice, Schneider & Lombardi 2003) | ×-projection: it matches V26, makes the random terms symmetric (n = ±1), and converts to the centroid projection by a phase factor |
-| D4 | Line of sight | per-leg |Π| < Π_max, integrated (one slab); or binned in Π | per-leg, integrated, as V26 |
+| D1 ✅ | Which statistics | (a) ggI, shape at the vertex; (b) also ggg (DDD) as a product; (c) also gII and III, as in V26 | (a) + (b). gII and III factorise just as well in the ×-projection (a leg-end shape is projected on its own leg, which shifts that leg's mode index), but their random terms (RSS, RRS) are overlap integrals, not a δ_{m0}, so they are a later step |
+| D2 ✅ | Separations | projected (r_p legs, Π cut per leg) only, or also 3D-separation triangles | projected only, as V26 |
+| D3 ✅ | Shape projection | ×-projection (V26, Porth et al. 2024); relative to leg j (the prototype); triangle centroid (TreeCorr's GGG choice, Schneider & Lombardi 2003) | ×-projection: it matches V26, makes the random terms symmetric (n = ±1), and converts to the centroid projection by a phase factor |
+| D4 ✅ | Line of sight | per-leg |Π| < Π_max, integrated (one slab); or binned in Π | per-leg, integrated, as V26 |
 | D5 | Output | multipoles; binned θ; or both | multipoles as the native output, optionally converted to θ bins. V26 uses n_max = 100 and 200 θ bins; the conversion needs n_max well above the number of θ bins (Gibbs, §3 of the prototype README) |
-| D6 | What is written | the connected estimator Γ_n only; also the raw sums (SDD_n, DDD_n, the n = ±1 random terms, RRR) for recombination; also a triangle mean G/DDD (like ED) | Γ_n plus the raw sums, so users can recombine (e.g. after jackknife or for other estimators) |
-| D7 | Jackknife | none at first; union deletion without edge correction; or with an edge correction for the triplet random terms | union deletion without edge correction first (V26 also uses a plain jackknife, 192 sub-volumes thinner along the line of sight). An edge-corrected version would be new mathematics and can follow |
+| D6 ✅ | What is written | the connected estimator Γ_n only; also the raw sums (SDD_n, DDD_n, the n = ±1 random terms, RRR) for recombination; also a triangle mean G/DDD (like ED) | Γ_n plus the raw sums, so users can recombine (e.g. after jackknife or for other estimators) |
+| D7 ✅ | Jackknife | none at first; union deletion without edge correction; or with an edge correction for the triplet random terms | union deletion without edge correction first (V26 also uses a plain jackknife, 192 sub-volumes thinner along the line of sight). An edge-corrected version would be new mathematics and can follow |
 | D8 | API | method name, `corr_type` names, output group | to choose (e.g. `measure_zeta_box`, corr types `ggI` / `ggg`, group `3pt/`) |
 | D9 | Binning | reuse the object's r_p bins and `pi_max`, or separate arguments on the method | defaults from the object, overridable on the method (the 3PCF grid is n_r², so fewer bins are typical) |
 | D10 | Where the kernel lives | `pair_kernel.py` (kernel refactor rule: every counting loop in one place), or a new `triplet_kernel.py` reusing its query helpers | a new module that reuses `pair_kernel`'s sample preparation and neighbour query; it is a different accumulation, not another pair weight |
 | D11 | Performance scope | plain numpy (as the prototype) plus the worker pool; or also look at the neighbour search (50–75% of the prototype's time) | numpy plus the worker pool first; the neighbour search is shared with the 2-point code and is a separate piece of work |
-| D12 | Responsivity | divide ε by 2R, as measureia's g+; or not, as V26 | divide by 2R, for consistency with the package's 2-point g+ (then a V26 comparison needs the factor) |
+| D12 ✅ | Responsivity | divide ε by 2R, as measureia's g+; or not, as V26 | divide by 2R, for consistency with the package's 2-point g+ (then a V26 comparison needs the factor) |
 | D13 | Aperture-mass statistics | out of scope; or a later conversion from the multipoles (V26's ⟨NNM_ap⟩, via Orpheus) | out of scope for this plan; the multipole output is what such a conversion needs |
 
 ## 7. Validation plan (proposed)
@@ -161,10 +182,12 @@ The others (D5–D13) are decided after M0, when the estimator and its terms are
   - TreeCorr has no Π cut, but a **thin slab** gets around that. If every galaxy lies in a slab
     thinner than Π_max (and L − thickness > Π_max), every pair passes measureia's per-leg cut.
     TreeCorr can then run in 2D with x / y periods on the same triangles.
-  - Points to check in M0 before relying on it:
-    - which projection TreeCorr's multipoles are in, and the phase factor to the ×-projection;
-    - its shear sign (IA e = −γ, as for the 2-point validation);
-    - its SAS limit of max_sep < period / 2.
+  - M0 result: its raw GNN multipoles are in the ×-projection with the same sign and
+    convention as ours (g1 + i g2 = ε, no flips), exclude j = k, and agree to 1e-8 without
+    wrapping. With `metric='Periodic'`, `LogMultipole` returned values around 1e19 (broken in
+    5.1.3?), so the periodic comparison pads the leg catalogue with periodic images instead.
+  - Its random-term estimator normalises each term by its own triplet count, unlike RRR, so
+    only the raw multipoles are compared directly.
 - **Orpheus** (Porth et al. 2025, https://github.com/lporth93/orpheus), which V26 used to convert
   multipoles: a possible second reference, not installed.
 - **Toy catalogues:**
@@ -172,11 +195,58 @@ The others (D5–D13) are decided after M0, when the estimator and its terms are
     known sign and n-structure;
   - isotropic axes should give a G consistent with zero;
   - a random-only catalogue should give the analytic RRR and random terms.
-- **Random terms:** the analytic terms of §3 against an explicit random catalogue (M0) and against
-  TreeCorr's random-catalogue estimator.
+- **Random terms:** see §7a (M3b), and TreeCorr's random-catalogue estimator for the raw terms.
+
+## 7a. Validation of the analytic random terms (M3b)
+
+Every analytic random term (SRD, SDR, SRR and RRR for `gg+`; DDR, DRD, DRR, RDR, RRD, RRR and the
+analytic RDD for `ggg`) is tested at **realistic densities and box sizes**, not only on the toy
+boxes of M0. It runs on the implemented code, not the M0 scratch code.
+
+- **Configurations.** At least:
+  - TNG300-like: L = 205 cMpc/h, n̄ = 1e-3, 3e-3 and 1e-2 (cMpc/h)⁻³;
+  - a larger box: L ≈ 400–500 cMpc/h, n̄ = 1e-3–1e-2;
+  - binning: log r_p bins from ~0.1 to 20 cMpc/h (10 bins) and one set reaching r_max ≈ L/4;
+  - Π_max = 20 and 60;
+  - n_max = 20 and 100 (V26 uses 100);
+  - uniform and non-uniform weights;
+  - shape sample = position sample, a subset of it, and disjoint from it.
+- **Catalogues.** Clustered mocks with radial alignment (`radial_alignment_box_mock` and the 3D
+  mock), and a clustered catalogue with a strong small-scale signal (to stress RDD). If available,
+  one realistic simulation-like catalogue.
+- **Explicit randoms.** Each analytic term against the same term from explicit random catalogues,
+  for several random catalogues of increasing size (e.g. 10×, 40×, 160× N_D):
+  - the residual must be consistent with the random-catalogue noise (z-scores from the scatter
+    between independent random catalogues);
+  - it must shrink as 1/√N_R;
+  - n ≠ (predicted) modes must vanish to noise.
+- **Full estimator.** Γ_n and ζ_n with analytic terms against Γ_n and ζ_n from explicit randoms,
+  within the random noise.
+- **Null tests, many realisations.** For `gg+`, Poisson positions with linear alignment (a 2-point
+  signal and no connected 3-point signal). For `ggg`, Poisson samples of a Gaussian intensity field.
+  Both at realistic n̄ and N, with z-scores per entry (real and imaginary parts separately) and a
+  Gaussian control for the expected rms.
+- **RDD kernel accuracy.**
+  - Convergence in quadrature nodes (ρ and α, especially at n_max = 100), in the s-grid spacing
+    and in the cloud-in-cell assignment;
+  - the normalisation identities (∫K₀ d²s = A_a A_b, ∫K_n d²s = 0 for n ≠ 0) at every
+    configuration;
+  - a target accuracy, e.g. 1e-4 relative, set well below the statistical error of ζ_n.
+- **Limits of validity.**
+  - Behaviour as r_max approaches L/4 and 2Π approaches L/2. Either the code refuses outside the
+    valid range or a test shows the error;
+  - small bins with few pairs;
+  - shape and position samples that differ.
+- **Jackknife (no edge correction).** The volume-scaled analytic terms per realisation against
+  explicit randoms per realisation, for N_jk = 8, 27 and 64. This quantifies the bias that the
+  missing edge correction leaves, which then goes in the documentation as the caveat.
+- **Timing.** The analytic RDD (kernel table and pair sum) against the triplet pass and an explicit
+  random-vertex pass, at the realistic configurations.
+- **Outputs.** A script in `validation/`, reference outputs, a section in `validation/README.md`
+  and `docs/validation.md`, and fast versions of the key checks in `tests/`.
 
 ## 8. Out of scope (for now)
 
 Lightcones (random catalogues dominate a lightcone 3PCF's cost; §4 of the prototype README); gII
-and III (D1); 3D shapes; Π-binned output; aperture-mass statistics (D13); an edge-corrected
-jackknife (unless D7 says otherwise); speeding up the neighbour search.
+and III (D1; the RDD construction with spin-weighted kernels would give their RSS); 3D shapes; Π-binned output; aperture-mass statistics (D13); an edge-corrected
+jackknife (D7: a documented caveat for later); speeding up the neighbour search.
