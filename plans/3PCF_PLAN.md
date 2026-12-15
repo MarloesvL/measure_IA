@@ -1,6 +1,6 @@
 # Projected three-point correlations (position–position–shape) for periodic boxes: plan
 
-Status: **December 2026; M0, M1 and M2 done; D1–D12 decided, D13 open.** Branch `feature/threept`
+Status: **December 2026; M0, M1, M2 and M3a done; D1–D12 decided, D13 open.** Branch `feature/threept`
 (off `dev`). The prototype is on `feature/threept-prototype`.
 Background: the prototype and design notes in `prototypes/threept/` (method, timings, the case for
 box-only). This plan turns them into milestones and lists the decisions that are still open (§6).
@@ -134,7 +134,7 @@ then checks every term above against an explicit random catalogue. The analogous
 | 0 ✅ | **Derivation note** (`plans/` or `docs/`): read Porth et al. (2024); projection, estimator and random terms in multipole space, normalisation, j = k terms; a scratch check against an explicit random catalogue on a small box | every term of §3 confirmed numerically or corrected |
 | 1 ✅ | Kernel: W_m accumulation, G_n and DDD_n with self-terms, brute-force triplet reference | multipole == brute triplets to ~1e-13 on hand-built and random cases; bit-identity matrix green. **Done:** `src/measureia/triplet_kernel.py` (new; no existing file changed), `tests/test_triplet_kernel.py` + `tests/triplet_reference.py` (35 tests: sign locked, equal to TreeCorr GNN multipoles); 19 s single-core for gg+ at TNG300 density (86k, Π_max 20, n_max 20, 10 bins). `both` runs two neighbour searches (39 s); sharing one when the samples coincide is an M2 option |
 | 2 ✅ | Full-sample method: options validation, reduction (raw sums, analytic random terms, estimator), writer, brute / tree / mp | mp == tree == brute; output layout tests. **Done:** `MeasureIABox.measure_3pcf` (`measure_3pcf_box.py`), the analytic terms and the RDD kernel table in `threept_analytic.py`, kernel options `vertex_range`, `rdd_s_grid` and the shared search; `tests/test_box_measure_3pcf.py` (28: brute-force reductions, random terms against explicit randoms, gg+ and ggg nulls, backends, θ bins, responsivity, masks, validation) + 8 kernel tests. Timing at TNG300 density (86k, Π_max 20, n_max 20, 10 bins): `both` 68 s single-core (gg+ and ggg 20 s with the shared search, RDD pair histogram ~30 s, kernel table 18 s, cached per bins and n_max), 15 s on 4 workers with the table cached |
-| 3a | Jackknife: union deletion, no edge correction (D7) | realisation k == full measurement without sub-box k; brute == tree == mp |
+| 3a ✅ | Jackknife: union deletion, no edge correction (D7) | realisation k == full measurement without sub-box k; brute == tree == mp. **Done:** `measure_3pcf(num_jk=x^3, n_cov=2)`. The kernel accumulates, in the same pass, what each deleted sub-box removes (a vertex's whole contribution goes to its own box; the triplets with a leg in another box b go to b, as f[W^b W + (W − W^b) W^b] − f S^b); the RDD pair histogram likewise. Each realisation uses its own R, weight sums and volume V(1 − 1/N). Writes every realisation with all its terms, the mean, the std (complex: std Re + i std Im), and the covariance of [Re, Im] for |n| ≤ n_cov. Tests: realisation k == the catalogue without sub-box k (kernel: exact; method: raw sums exact, analytic terms rescaled to V(1 − 1/N)), combination, backends, per-realisation R (+7 method, +5 kernel). Timing at TNG300 density, `both`, n_max 20: N_jk 64 adds ~20 s to the ~50 s run (39 MB output); 24 s on 4 workers |
 | 3b | **Validation of every analytic random term at realistic densities** (§7a): explicit randoms, null tests, convergence and accuracy of the RDD kernel, limits of validity, timing | every criterion of §7a met; results in `validation/` with a reproducible script and reference outputs |
 | 4 | Validation against external codes and toy catalogues: TreeCorr (padded periodic images), possibly Orpheus, radial-alignment mocks (§7) | agreement at the level set in §7 |
 | 5 | Docs: estimator definitions (including the derivation of the analytic terms), input / output, usage, example, CHANGELOG; the jackknife caveat (no edge correction) | strict docs build |
@@ -173,6 +173,12 @@ At M1–M2:
 - **D11: worker pool plus a shared neighbour search** for `both` when the shape and position
   samples coincide.
 - **Sign: TreeCorr's,** ε e^{−2iζ} = e₊ − i e× (see §2).
+
+At M3a:
+
+- **Jackknife covariance: only for the modes |n| ≤ `n_cov`** (default 2), as the covariance of
+  [Re X, Im X]; mean and std for every mode. Others can be built from the stored realisations.
+- **Each realisation stores the statistic and all its raw terms** (as D6).
 
 Still open: D13.
 

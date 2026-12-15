@@ -245,8 +245,9 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			check_half_box(self.boxsize, self.r_bins, np.array([-1.0, 1.0]), "rmu")
 		return L, edge_correction
 
-	def _validate_measure_3pcf_options(self, corr_type, n_max, num_bins_theta, num_jk, responsivity):
-		"""Validates the options of ``measure_3pcf`` before any counting."""
+	def _validate_measure_3pcf_options(self, corr_type, n_max, num_bins_theta, num_jk, responsivity, n_cov=None):
+		"""Validates the options of ``measure_3pcf`` before any counting. Returns the number of jackknife
+		sub-boxes per side (0 without a jackknife)."""
 		if self.data is None:
 			raise ValueError("measure_3pcf needs a data dictionary; this object was built with data=None.")
 		if "RA" in self.data:
@@ -266,8 +267,15 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			raise TypeError(f"responsivity must be True or False, got {responsivity!r}.")
 		if not (isinstance(num_jk, (int, np.integer)) and not isinstance(num_jk, bool) and num_jk >= 0):
 			raise ValueError(f"num_jk must be an integer >= 0, got {num_jk!r}.")
+		if n_cov is not None and not (isinstance(n_cov, (int, np.integer)) and not isinstance(n_cov, bool)
+									  and n_cov >= 0):
+			raise ValueError(f"n_cov must be None or an integer >= 0, got {n_cov!r}.")
+		L = 0
 		if num_jk > 0:
-			raise NotImplementedError("The 3PCF jackknife is not implemented yet (milestone M3a of the 3PCF plan).")
+			L, exact = sympy.integer_nthroot(num_jk, 3)
+			if not exact:
+				raise ValueError(f"Use x^3 as input for num_jk, with x an int; got {num_jk}.")
+			self.check_jackknife_max_separation(num_jk, self.boxsize, self.r_max, self.num_bins_r)
 		if self.r_bins[0] <= 0:
 			raise ValueError("measure_3pcf needs the smallest separation bin edge to be > 0 (the position angle of a "
 							 "leg at r_p = 0 is undefined).")
@@ -278,6 +286,7 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			raise ValueError(
 				"The ggg 3PCF needs r_max and pi_max to be at most a quarter of the box size: its analytic random-"
 				"vertex term pairs galaxies up to 2 r_max apart in projection and 2 pi_max along the line of sight.")
+		return int(L)
 
 	def _box_jk_edge_correction_applies(self, jk_edge_correction, num_jk, corr_type, kind):
 		"""Validates ``jk_edge_correction`` and returns whether the analytic edge correction of the
@@ -693,7 +702,7 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 
 
 	def measure_3pcf(self, dataset_name, corr_type, n_max=20, num_bins_theta=None, num_jk=0, temp_file_path=None,
-					 masks=None, ellipticity='distortion', chunk_size=1000, responsivity=True):
+					 masks=None, ellipticity='distortion', chunk_size=1000, responsivity=True, n_cov=2):
 		r"""Measures the projected three-point correlations of a periodic box as multipoles in the angle between the
 		two legs of each triangle. Box only.
 
@@ -721,7 +730,15 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			If given, also write the bin-averaged $X(r_1, r_2, \theta)$ on that many equal $\theta$ bins in
 			$[0, 2\pi)$, converted from the multipoles. Use $n_{max}$ well above it (the truncated sum rings).
 		num_jk : int, optional
-			Jackknife covariance; not implemented yet (0 only).
+			Number of jackknife regions (x^3, with x an int). Default is 0 (no jackknife). Realisation k removes
+			every triangle with a member in sub-box k (union deletion) and uses the analytic random terms of the
+			remaining volume V (1 - 1/num_jk) with its own weight sums and responsivity. There is **no edge
+			correction**: the random terms ignore the hole the deleted sub-box leaves, so the realisations are
+			biased near its boundary (largest when r_max is not small next to the sub-box size).
+		n_cov : int or NoneType, optional
+			With a jackknife, the covariance is written for the modes $|n| \le$ n_cov only (the full covariance of
+			$(2n_{max}+1) n_r^2$ complex values is usually too large to store); the realisations are all written,
+			so any other covariance can be built from them. None writes no covariance. Default is 2.
 		temp_file_path : str, NoneType or bool, optional
 			Path to where the data is temporarily stored, as in measure_xi_w. False selects the brute backend.
 		masks : dict or NoneType, optional
@@ -740,12 +757,20 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 		where $RDD$ is computed analytically from the data's pair counts. Output groups (under the snapshot group):
 		'3pcf/gg_plus' and '3pcf/ggg', holding the statistic, every term, the mode indices ('_n') and the separation
 		bin centres ('_r'). 'ggg' needs r_max and pi_max at most a quarter of the box.
+
+		With a jackknife, each group also holds '{dataset_name}_mean_{N}', '_jackknife_{N}' (std; complex, with the
+		std of the real parts as its real part and that of the imaginary parts as its imaginary part),
+		'_jackknife_cov_{N}' (the covariance of [Re X, Im X] of the modes '_jackknife_cov_n_{N}', each flattened in
+		(n, r1, r2) order), and with θ bins '_binned_mean_{N}' and '_binned_jackknife_{N}'. The realisations, with
+		all their terms, are in the subgroup '{dataset_name}_jk{N}' as '{dataset_name}_{k}{suffix}'.
 		"""
 		masks = self.rename_input_keys(masks, self._input_name_map)
-		self._validate_measure_3pcf_options(corr_type, n_max, num_bins_theta, num_jk, responsivity)
+		L = self._validate_measure_3pcf_options(corr_type, n_max, num_bins_theta, num_jk, responsivity, n_cov)
 		# read by the backends, and by the multiprocessing workers through the pickled self
 		self._opts_3pcf = dict(corr_type=corr_type, n_max=int(n_max), num_bins_theta=num_bins_theta,
-							   ellipticity=ellipticity, responsivity=bool(responsivity))
+							   ellipticity=ellipticity, responsivity=bool(responsivity),
+							   n_cov=None if n_cov is None else int(n_cov))
+		jk = dict(L_subboxes=L, jk_group_name=f"{dataset_name}_jk{num_jk}") if num_jk > 0 else {}
 
 		if temp_file_path == False:
 			temp_storage = False
@@ -759,11 +784,11 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 
 		if self.num_nodes > 1 and temp_storage:
 			self._measure_3pcf_box_multiprocessing(dataset_name, temp_file_path, masks=masks, chunk_size=chunk_size,
-												   num_nodes=self.num_nodes)
+												   num_nodes=self.num_nodes, **jk)
 		elif temp_storage:
-			self._measure_3pcf_box_tree(dataset_name, masks=masks)
+			self._measure_3pcf_box_tree(dataset_name, masks=masks, **jk)
 		else:
-			self._measure_3pcf_box_brute(dataset_name, masks=masks)
+			self._measure_3pcf_box_brute(dataset_name, masks=masks, **jk)
 		return
 
 if __name__ == "__main__":

@@ -454,3 +454,58 @@ def test_invalid_rdd_grid(kwargs, match):
     ss = _m2_sample(rng, n_pos=20)
     with pytest.raises(ValueError, match=match):
         accumulate_triplets(ss, r_bins=_RBINS, pi_max=_PIMAX, n_max=1, boxsize=_L, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# 7. Jackknife (M3a): union deletion
+# ---------------------------------------------------------------------------
+
+def _labels(pos, n_side):
+    cell = np.floor(pos / (_L / n_side)).astype(int) % n_side
+    return (cell[:, 0] * n_side + cell[:, 1]) * n_side + cell[:, 2]
+
+
+def _drop(ss, keep_pos, keep_shape):
+    return SampleSet(pos=ss.pos[keep_pos], pos_shape=ss.pos_shape[keep_shape], weight=ss.weight[keep_pos],
+                     weight_shape=ss.weight_shape[keep_shape], axis_direction=ss.axis_direction[keep_shape],
+                     e=ss.e[keep_shape], LOS_ind=ss.LOS_ind, not_LOS=ss.not_LOS)
+
+
+@pytest.mark.parametrize("same", [True, False])
+@pytest.mark.parametrize("backend", ["tree", "brute"])
+def test_jackknife_union_deletion(same, backend):
+    """Realisation k (full - X_jk[k]) == the sums of a run without the galaxies of sub-box k."""
+    rng = np.random.default_rng(_SEED + 90)
+    ss = _m2_sample(rng, n_pos=500, n_shape=400, same=same)
+    n_side = 3
+    jp, js = _labels(ss.pos, n_side), _labels(ss.pos_shape, n_side)
+    grid = np.linspace(0, 16, 33)
+    kw = dict(r_bins=_RBINS, pi_max=_PIMAX, n_max=3, boxsize=_L, stats="both", rdd_s_grid=grid,
+              backend=backend, chunk_size=70)
+    full = accumulate_triplets(ss, jk_pos=jp, jk_shape=js, num_box=n_side ** 3, **kw)
+    for k in (0, 4, 13, 26):
+        cut = accumulate_triplets(_drop(ss, jp != k, js != k), **kw)
+        for name in ("SDD", "SD", "DDD", "DD", "RDD_H"):
+            got = getattr(full, name) - getattr(full, name + "_jk")[k]
+            ref_k = getattr(cut, name)
+            np.testing.assert_allclose(got, ref_k, rtol=1e-9, atol=1e-10 * np.abs(getattr(full, name)).max(),
+                                       err_msg=f"{name} k={k}")
+
+
+def test_jackknife_vertex_ranges_and_full_sums():
+    """With labels the full sums are unchanged, and vertex ranges still partition every grid."""
+    rng = np.random.default_rng(_SEED + 91)
+    ss = _m2_sample(rng, n_pos=400)
+    jp = _labels(ss.pos, 2)
+    kw = dict(r_bins=_RBINS, pi_max=_PIMAX, n_max=2, boxsize=_L, stats="both",
+              rdd_s_grid=np.linspace(0, 16, 17))
+    plain = accumulate_triplets(ss, **kw)
+    kw.update(jk_pos=jp, jk_shape=jp, num_box=8)
+    full = accumulate_triplets(ss, **kw)
+    parts = [accumulate_triplets(ss, vertex_range=(i, i + 90), chunk_size=40, **kw) for i in range(0, 400, 90)]
+    for name in ("SDD", "SD", "DDD", "DD", "RDD_H", "SDD_jk", "SD_jk", "DDD_jk", "DD_jk", "RDD_H_jk"):
+        ref_ = getattr(full, name)
+        np.testing.assert_allclose(sum(getattr(p, name) for p in parts), ref_, rtol=1e-11,
+                                   atol=1e-12 * np.abs(ref_).max(), err_msg=name)
+        if not name.endswith("_jk"):
+            np.testing.assert_allclose(ref_, getattr(plain, name), rtol=1e-11, atol=1e-12 * np.abs(ref_).max())

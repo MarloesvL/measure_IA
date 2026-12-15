@@ -424,7 +424,8 @@ def test_masks_equal_cut_catalogue(tmp_path):
 	(dict(n_max=-1), ValueError, "n_max"),
 	(dict(n_max=2.0), ValueError, "n_max"),
 	(dict(num_bins_theta=0), ValueError, "num_bins_theta"),
-	(dict(num_jk=4), NotImplementedError, "jackknife"),
+	(dict(num_jk=4), ValueError, "x\\^3"),
+	(dict(n_cov=-1), ValueError, "n_cov"),
 	(dict(responsivity="yes"), TypeError, "responsivity"),
 ])
 def test_invalid_options(kwargs, err, match, tmp_path):
@@ -458,3 +459,127 @@ def test_catalogue_with_3d_axes(tmp_path):
 		_obj(cat, tmp_path / "l.hdf5").measure_3pcf("d", "gg+", temp_file_path=False)
 	cat["LOS"] = 2
 	_obj(cat, tmp_path / "l.hdf5").measure_3pcf("d", "ggg", n_max=1, temp_file_path=False)
+
+
+# ---------------------------------------------------------------------------
+# 7. Jackknife (M3a): union deletion, no edge correction
+# ---------------------------------------------------------------------------
+
+def _labels(pos, n_side):
+	cell = np.floor(pos / (L / n_side)).astype(int) % n_side
+	return (cell[:, 0] * n_side + cell[:, 1]) * n_side + cell[:, 2]
+
+
+def _cut(cat, keep_pos, keep_shape):
+	out = dict(cat)
+	for k in ("Position", "weight"):
+		out[k] = cat[k][keep_pos]
+	for k in ("Position_shape_sample", "weight_shape_sample", "Axis_Direction", "q"):
+		out[k] = cat[k][keep_shape]
+	return out
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_jackknife_realisation_equals_deleted_catalogue(same, tmp_path):
+	"""Realisation k: the raw sums of the catalogue without sub-box k (all members), its responsivity and
+	weight sums, and the analytic terms of the volume V (1 - 1/N): no edge correction."""
+	rng = np.random.default_rng(SEED + 20)
+	cat = _catalogue(rng, 500, n_shape=None if same else 400)
+	n_side, N = 2, 8
+	out = _measure(cat, tmp_path / "j.hdf5", "both", n_max=2, num_jk=N, n_cov=1)
+	jp, js = _labels(cat["Position"], n_side), _labels(cat["Position_shape_sample"], n_side)
+	V_k = L ** 3 * (N - 1) / N
+	for k in (0, 5):
+		cut = _cut(cat, jp != k, js != k)
+		ref_k = _measure(cut, tmp_path / f"c{k}.hdf5", "both", n_max=2)
+		nbar_ratio = (L ** 3) / V_k                                  # nbar_k / nbar_cut, same weight sum
+		got = {s: out[f"3pcf/gg_plus/d_jk{N}/d_{k}{s}"] for s in ("", "_SDD", "_SD", "_SRD", "_SDR", "_RRR")}
+		g = "3pcf/gg_plus/d"
+		for s in ("_SDD", "_SD"):
+			np.testing.assert_allclose(got[s], ref_k[g + s], rtol=1e-9, atol=1e-11 * np.abs(ref_k[g + s]).max())
+		np.testing.assert_allclose(got["_SRD"], ref_k[g + "_SRD"] * nbar_ratio, rtol=1e-9, atol=1e-14)
+		np.testing.assert_allclose(got["_SDR"], ref_k[g + "_SDR"] * nbar_ratio, rtol=1e-9, atol=1e-14)
+		np.testing.assert_allclose(got["_RRR"], ref_k[g + "_RRR"] * nbar_ratio ** 2, rtol=1e-12)
+		G = ta.estimator_gplus(got["_SDD"], got["_SRD"], got["_SDR"], got["_RRR"], np.arange(-2, 3))
+		np.testing.assert_allclose(got[""], G, rtol=1e-12, atol=1e-14)
+		z = "3pcf/ggg/d"
+		gz = {s: out[f"3pcf/ggg/d_jk{N}/d_{k}{s}"] for s in ("", "_DDD", "_DD", "_RDD", "_DDR", "_DRD", "_RRR")}
+		for s in ("_DDD", "_DD"):
+			np.testing.assert_allclose(gz[s], ref_k[z + s], rtol=1e-9, atol=1e-11 * np.abs(ref_k[z + s]).max())
+		np.testing.assert_allclose(gz["_RDD"], ref_k[z + "_RDD"] * nbar_ratio, rtol=1e-9,
+								   atol=1e-11 * np.abs(ref_k[z + "_RDD"]).max())
+		np.testing.assert_allclose(gz["_RRR"], ref_k[z + "_RRR"] * nbar_ratio ** 2, rtol=1e-12)
+		zeta = ta.estimator_ggg(gz["_DDD"], gz["_RDD"], gz["_DDR"], gz["_DRD"], gz["_RRR"], np.arange(-2, 3))
+		np.testing.assert_allclose(gz[""], zeta, rtol=1e-12, atol=1e-14)
+
+
+def test_jackknife_combination(tmp_path):
+	"""Mean, std (real and imaginary separately, (N-1)/N) and the covariance of the |n| <= n_cov modes."""
+	rng = np.random.default_rng(SEED + 21)
+	N, n_max, n_cov = 8, 3, 1
+	out = _measure(_catalogue(rng, 500), tmp_path / "j.hdf5", "both", n_max=n_max, num_jk=N, n_cov=n_cov,
+				   num_bins_theta=5)
+	for group in ("3pcf/gg_plus", "3pcf/ggg"):
+		g = f"{group}/d"
+		X = np.array([out[f"{group}/d_jk{N}/d_{k}"] for k in range(N)])
+		mean = X.mean(0)
+		np.testing.assert_allclose(out[f"{g}_mean_{N}"], mean, rtol=1e-12, atol=1e-15)
+		std = out[f"{g}_jackknife_{N}"]
+		np.testing.assert_allclose(std.real, np.sqrt((N - 1) / N * ((X.real - mean.real) ** 2).sum(0)), rtol=1e-12)
+		np.testing.assert_allclose(std.imag, np.sqrt((N - 1) / N * ((X.imag - mean.imag) ** 2).sum(0)), rtol=1e-12)
+		cov = out[f"{g}_jackknife_cov_{N}"]
+		modes = out[f"{g}_jackknife_cov_n_{N}"]
+		np.testing.assert_array_equal(modes, np.arange(-n_cov, n_cov + 1))
+		m = (2 * n_cov + 1) * NR * NR
+		assert cov.shape == (2 * m, 2 * m)
+		sel = slice(n_max - n_cov, n_max + n_cov + 1)
+		np.testing.assert_allclose(np.sqrt(np.diag(cov)[:m]), std[sel].real.ravel(), rtol=1e-10, atol=1e-15)
+		np.testing.assert_allclose(np.sqrt(np.diag(cov)[m:]), std[sel].imag.ravel(), rtol=1e-10, atol=1e-15)
+		np.testing.assert_allclose(cov, cov.T)
+		B = np.array([out[f"{group}/d_jk{N}/d_{k}_binned"] for k in range(N)])
+		np.testing.assert_allclose(out[f"{g}_binned_mean_{N}"], B.mean(0), rtol=1e-12, atol=1e-15)
+		assert out[f"{g}_binned_jackknife_{N}"].shape == (NR, NR, 5)
+
+
+def test_jackknife_full_sample_unchanged_and_no_cov(tmp_path):
+	"""The full-sample datasets with a jackknife equal those without; n_cov=None writes no covariance."""
+	rng = np.random.default_rng(SEED + 22)
+	cat = _catalogue(rng, 400)
+	plain = _measure(cat, tmp_path / "p.hdf5", "both", n_max=2)
+	jk = _measure(cat, tmp_path / "j.hdf5", "both", n_max=2, num_jk=8, n_cov=None)
+	for k in plain:
+		np.testing.assert_allclose(jk[k], plain[k], rtol=1e-11, atol=1e-13 * max(np.abs(plain[k]).max(), 1e-300),
+								   err_msg=k)
+	assert not any("_cov" in k for k in jk)
+	assert sum(k.startswith("3pcf/gg_plus/d_jk8/d_") and k.endswith("_SDD") for k in jk) == 8
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_jackknife_backends_agree(same, tmp_path):
+	rng = np.random.default_rng(SEED + 23)
+	cat = _catalogue(rng, 500, n_shape=None if same else 400)
+	kw = dict(n_max=2, num_jk=8, n_cov=1)
+	brute = _measure(cat, tmp_path / "b.hdf5", "both", backend="brute", **kw)
+	tree = _measure(cat, tmp_path / "t.hdf5", "both", **kw)
+	mp = _measure(cat, tmp_path / "m.hdf5", "both", num_nodes=2, chunk_size=90, **kw)
+	assert set(brute) == set(tree) == set(mp)
+	for k in brute:
+		scale = np.abs(brute[k]).max() if brute[k].size else 1.0
+		np.testing.assert_allclose(tree[k], brute[k], rtol=1e-9, atol=1e-11 * scale, err_msg=k)
+		np.testing.assert_allclose(mp[k], brute[k], rtol=1e-9, atol=1e-11 * scale, err_msg=k)
+
+
+def test_jackknife_responsivity_per_realisation(tmp_path):
+	"""Each realisation divides by 2 R_k of its retained shapes, as the 2-point jackknife does."""
+	rng = np.random.default_rng(SEED + 24)
+	cat = _catalogue(rng, 400)
+	on = _measure(cat, tmp_path / "a.hdf5", "gg+", n_max=1, num_jk=8)
+	off = _measure(cat, tmp_path / "b.hdf5", "gg+", n_max=1, num_jk=8, responsivity=False)
+	e = (1 - cat["q"] ** 2) / (1 + cat["q"] ** 2)
+	ws = cat["weight_shape_sample"]
+	js = _labels(cat["Position_shape_sample"], 2)
+	for k in range(8):
+		keep = js != k
+		R_k = np.sum(ws[keep] * (1 - e[keep] ** 2 / 2)) / np.sum(ws[keep])
+		np.testing.assert_allclose(on[f"3pcf/gg_plus/d_jk8/d_{k}_SDD"] * 2 * R_k,
+								   off[f"3pcf/gg_plus/d_jk8/d_{k}_SDD"], rtol=1e-12)

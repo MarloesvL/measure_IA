@@ -87,6 +87,14 @@ class TripletGrids:
     DDD: Optional[np.ndarray] = None   # (2 n_max + 1, nr, nr) complex, ggg
     DD: Optional[np.ndarray] = None    # (nr,) float, sum_i w_i W_0(i, r), position vertices
     RDD_H: Optional[np.ndarray] = None  # (n_s,) RDD pair histogram on rdd_s_grid (threept_analytic)
+    # With jackknife labels: what each delete-one realisation k removes, with a leading axis of
+    # length num_box (realisation k = full - X_jk[k]). Union deletion: every triplet (pair) with a
+    # member in sub-box k is removed.
+    SDD_jk: Optional[np.ndarray] = None
+    SD_jk: Optional[np.ndarray] = None
+    DDD_jk: Optional[np.ndarray] = None
+    DD_jk: Optional[np.ndarray] = None
+    RDD_H_jk: Optional[np.ndarray] = None
 
 
 def _validate(r_bins, pi_max, n_max, boxsize, stats, backend):
@@ -163,18 +171,24 @@ def _w(W, m):
     return W[m] if m >= 0 else np.conj(W[-m])
 
 
-def _pair_histogram_chunk(vpos, vw, lpos, lw, iv, k, vidx, *, boxsize, LOS_ind, not_LOS, pi_max, s_grid):
+def _pair_histogram_chunk(vpos, vw, lpos, lw, iv, k, vidx, *, boxsize, LOS_ind, not_LOS, pi_max, s_grid,
+                          jk_lab=None, num_box=None):
     """RDD pair histogram of one chunk of position vertices (see ``accumulate_triplets``).
 
     ``iv`` indexes the chunk's vertices and ``k`` the candidate partners (any superset of the pairs
     with ``s < s_grid[-1]`` and ``|dz| < 2 pi_max``). Each unordered pair is kept once, by its
     lower-index galaxy (``k > j``), and counted twice, so a partition of the vertices into ranges
-    still adds up to the full sum over ordered pairs ``j != k``."""
-    H = np.zeros(len(s_grid))
+    still adds up to the full sum over ordered pairs ``j != k``.
+
+    With ``jk_lab`` (sub-box label of every position galaxy) also returns the (num_box, n_s)
+    histogram each delete-one realisation removes: a pair goes to the boxes of both members."""
+    ns_ = len(s_grid)
+    H = np.zeros(ns_)
+    Hjk = np.zeros((num_box, ns_)) if jk_lab is not None else None
     keep = k > vidx[iv]
     iv, k = iv[keep], k[keep]
     if len(k) == 0:
-        return H
+        return H, Hjk
     sep = lpos[k] - vpos[iv]
     sep -= boxsize * np.round(sep / boxsize)
     s = np.hypot(sep[:, not_LOS[0]], sep[:, not_LOS[1]])
@@ -184,14 +198,20 @@ def _pair_histogram_chunk(vpos, vw, lpos, lw, iv, k, vidx, *, boxsize, LOS_ind, 
     ww = 2.0 * vw[iv] * lw[k] * T
     lo = np.clip(np.searchsorted(s_grid, s, side="right") - 1, 0, len(s_grid) - 2)
     f = (s - s_grid[lo]) / (s_grid[lo + 1] - s_grid[lo])
-    H += np.bincount(lo, weights=ww * (1.0 - f), minlength=len(s_grid))
-    H += np.bincount(lo + 1, weights=ww * f, minlength=len(s_grid))
-    return H
+    H += np.bincount(lo, weights=ww * (1.0 - f), minlength=ns_)
+    H += np.bincount(lo + 1, weights=ww * f, minlength=ns_)
+    if jk_lab is not None:
+        la, lb = jk_lab[vidx[iv]], jk_lab[k]
+        for lab, wsel in ((la, ww), (lb, np.where(lb != la, ww, 0.0))):
+            Hjk += (np.bincount(lab * ns_ + lo, weights=wsel * (1.0 - f), minlength=num_box * ns_)
+                    + np.bincount(lab * ns_ + lo + 1, weights=wsel * f, minlength=num_box * ns_)
+                    ).reshape(num_box, ns_)
+    return H, Hjk
 
 
 def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg+",
                         binning="log", backend="tree", chunk_size=1000, pos_tree=None,
-                        vertex_range=None, rdd_s_grid=None):
+                        vertex_range=None, rdd_s_grid=None, jk_pos=None, jk_shape=None, num_box=None):
     """Accumulate the raw triplet multipoles of a periodic box.
 
     Parameters
@@ -230,6 +250,14 @@ def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg
         ordered position pairs with projected separation ``s_jk < s_grid[-1]``, assigned to the
         two nearest nodes of the (increasing, possibly non-uniform) grid with linear weights.
         Needs ``2 r_max`` and ``2 pi_max`` within half the box.
+    jk_pos, jk_shape : array_like of int, optional
+        Jackknife sub-box labels (0 .. num_box - 1) of the position and shape samples. With them
+        the ``*_jk`` fields hold, for every delete-one realisation k, the sums of the triplets
+        (pairs) that have at least one member in sub-box k (union deletion), so realisation k is
+        the full sum minus ``X_jk[k]``. ``jk_shape`` is needed for gg+. The vertices are then
+        processed in label order (``vertex_range`` refers to that order).
+    num_box : int, optional
+        Number of jackknife sub-boxes; required with the labels.
 
     Returns
     -------
@@ -293,48 +321,120 @@ def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg
             return 0, n_vertices
         return min(max(vertex_range[0], 0), n_vertices), min(max(vertex_range[1], 0), n_vertices)
 
-    def run(vpos, factors, i0, i1, rdd_w=None):
+    jk = jk_pos is not None
+    if jk:
+        if num_box is None:
+            raise ValueError("triplet_kernel: jackknife labels need num_box.")
+        jk_pos = np.asarray(jk_pos, dtype=np.int64)
+        if want_gp and jk_shape is None:
+            raise ValueError("triplet_kernel: a gg+ jackknife needs jk_shape.")
+        jk_shape = np.asarray(jk_shape, dtype=np.int64) if jk_shape is not None else None
+
+    def group_sum(lab, X, out):
+        """out[g] += sum of the rows of X with label g (lab sorted ascending)."""
+        if len(lab) == 0:
+            return
+        g, first = np.unique(lab, return_index=True)
+        out[g] += np.add.reduceat(X, first, axis=0)
+
+    def run(vpos, factors, i0, i1, rdd_w=None, vlab=None):
         """Sum the multipoles and 2-point sums of every (name, vertex factor, spin2) in
         ``factors`` over vertices [i0, i1), sharing one neighbour search per chunk. With
-        ``rdd_w`` (the vertex weights), also the RDD pair histogram of the same vertices."""
+        ``rdd_w`` (the vertex weights), also the RDD pair histogram of the same vertices. With
+        ``vlab`` (jackknife labels of the vertices), also the union-deletion removals."""
         m_max = max(n_max + 1 if spin2 else n_max for _, _, spin2 in factors)
         m_max = max(m_max, 2 if any(spin2 for _, _, spin2 in factors) else 0)
         res = {name: (np.zeros((len(ns), nr, nr), dtype=complex), np.zeros(nr, dtype=complex))
                for name, _, _ in factors}
+        res_jk = {name: (np.zeros((num_box, len(ns), nr, nr), dtype=complex),
+                         np.zeros((num_box, nr), dtype=complex)) for name, _, _ in factors} if jk else None
         H = np.zeros(len(rdd_s_grid)) if rdd_w is not None else None
+        Hjk = np.zeros((num_box, len(rdd_s_grid))) if (rdd_w is not None and jk) else None
         diag = np.arange(nr)
+        if jk:                                   # label order: each chunk touches few sub-boxes
+            order = np.argsort(vlab, kind="stable")
+            vpos, vlab = vpos[order], vlab[order]
+            factors = [(name, vfac[order], spin2) for name, vfac, spin2 in factors]
+            rdd_w = rdd_w[order] if rdd_w is not None else None
+        else:
+            order = np.arange(len(vpos))
         for c0 in range(i0, i1, chunk_size):
             c1 = min(c0 + chunk_size, i1)
             vc = vpos[c0:c1]
             if rdd_w is not None:
                 piv, pk = rdd_candidates(vc)
-                H += _pair_histogram_chunk(
-                    vc, rdd_w[c0:c1], lpos, lw, piv, pk, np.arange(c0, c1), boxsize=boxsize,
-                    LOS_ind=LOS_ind, not_LOS=not_LOS, pi_max=pi_max, s_grid=rdd_s_grid)
+                h, hjk = _pair_histogram_chunk(
+                    vc, rdd_w[c0:c1], lpos, lw, piv, pk, order[c0:c1], boxsize=boxsize,
+                    LOS_ind=LOS_ind, not_LOS=not_LOS, pi_max=pi_max, s_grid=rdd_s_grid,
+                    jk_lab=jk_pos if jk else None, num_box=num_box)
+                H += h
+                if jk:
+                    Hjk += hjk
             iv, rb, u, j = _vertex_legs(vc, lpos, cand=candidates(vc, query_r), **geom)
             if len(iv) == 0:
                 continue
             wj = lw[j]
             W = _w_sums(len(vc), nr, iv, rb, u, wj, m_max)
             cell = iv * nr + rb
+            if jk:
+                a_lab = vlab[c0:c1]
+                b_lab = jk_pos[j]
+                other = b_lab != a_lab[iv]          # legs outside the vertex's own sub-box
+                key = iv[other] * num_box + b_lab[other]
+                ukey, row = np.unique(key, return_inverse=True)
+                r_iv, r_b = ukey // num_box, ukey % num_box
+                ordb = np.argsort(r_b, kind="stable")
+                r_iv, r_b = r_iv[ordb], r_b[ordb]
+                inv = np.empty_like(ordb)
+                inv[ordb] = np.arange(len(ordb))
+                row = inv[row]                        # rows now sorted by sub-box
+                Wb = _w_sums(len(ukey), nr, row, rb[other], u[other], wj[other], m_max)
+                rcell = row * nr + rb[other]
             for name, vfac, spin2 in factors:
                 Z, two = res[name]
                 fc = vfac[c0:c1]
                 if spin2:
-                    for t, n in enumerate(ns):
-                        Z[t] += (fc[:, None] * _w(W, n - 1)).T @ _w(W, -n - 1)
+                    pairs = [(n - 1, -n - 1) for n in ns]
                     selfz = wj ** 2 * np.conj(u) ** 2                  # j = k: e^{-2 i phi_j}
-                    two += (fc[:, None] * np.conj(W[2])).sum(0)        # W_{-2}
+                    two_v = fc[:, None] * np.conj(W[2])                # W_{-2}
                 else:
-                    for t, n in enumerate(ns):
-                        Z[t] += (fc[:, None] * _w(W, n)).T @ _w(W, -n)
+                    pairs = [(n, -n) for n in ns]
                     selfz = (wj ** 2).astype(complex)
-                    two += (fc[:, None] * W[0]).sum(0)
+                    two_v = fc[:, None] * W[0]
+                for t, (ma, mc) in enumerate(pairs):
+                    Z[t] += (fc[:, None] * _w(W, ma)).T @ _w(W, mc)
+                two += two_v.sum(0)
                 S = (np.bincount(cell, weights=selfz.real, minlength=len(vc) * nr)
                      + 1j * np.bincount(cell, weights=selfz.imag, minlength=len(vc) * nr)
                      ).reshape(len(vc), nr)
                 Z[:, diag, diag] -= (fc[:, None] * S).sum(0)[None, :]
-        return res, H
+                if not jk:
+                    continue
+                Zjk, two_jk = res_jk[name]
+                # (1) vertices in sub-box a: their whole contribution leaves realisation a
+                for t, (ma, mc) in enumerate(pairs):
+                    outer = fc[:, None, None] * _w(W, ma)[:, :, None] * _w(W, mc)[:, None, :]
+                    outer[:, diag, diag] -= fc[:, None] * S
+                    group_sum(a_lab, outer, Zjk[:, t])
+                group_sum(a_lab, two_v, two_jk)
+                # (2) vertices outside sub-box b with legs in b: the triplets with a leg in b,
+                # f [W^b W + (W - W^b) W^b] - f S^b on the diagonal, leave realisation b
+                if len(ukey) == 0:
+                    continue
+                fr = fc[r_iv]
+                sz = selfz[other]
+                Sb = (np.bincount(rcell, weights=sz.real, minlength=len(ukey) * nr)
+                      + 1j * np.bincount(rcell, weights=sz.imag, minlength=len(ukey) * nr)
+                      ).reshape(len(ukey), nr)
+                for t, (ma, mc) in enumerate(pairs):
+                    A, C = _w(Wb, ma), _w(Wb, mc)
+                    Wa, Wc = _w(W, ma)[r_iv], _w(W, mc)[r_iv]
+                    outer = fr[:, None, None] * (A[:, :, None] * Wc[:, None, :]
+                                                 + (Wa - A)[:, :, None] * C[:, None, :])
+                    outer[:, diag, diag] -= fr[:, None] * Sb
+                    group_sum(r_b, outer, Zjk[:, t])
+                group_sum(r_b, fr[:, None] * (np.conj(Wb[2]) if spin2 else Wb[0]), two_jk)
+        return res, H, res_jk, Hjk
 
     gp_factor = None
     if want_gp:
@@ -347,25 +447,36 @@ def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg
     ggg_factor = lw.astype(complex)
     pos_shape = np.asarray(sample_set.pos_shape, dtype=float)
     shared = (want_gp and want_ggg and pos_shape.shape == lpos.shape
-              and np.array_equal(pos_shape, lpos))
+              and np.array_equal(pos_shape, lpos)
+              and (not jk or np.array_equal(jk_shape, jk_pos)))
     rdd_w = lw if (rdd_s_grid is not None) else None
+
+    def store(name, r, r_jk):
+        Z, two = r[name]
+        if name == "gg+":
+            out.SDD, out.SD = Z, two
+            if jk:
+                out.SDD_jk, out.SD_jk = r_jk[name]
+        else:
+            out.DDD, out.DD = Z, two.real
+            if jk:
+                out.DDD_jk, out.DD_jk = r_jk[name][0], r_jk[name][1].real
 
     if shared:
         i0, i1 = clip_range(len(lpos))
-        res, H = run(lpos, [("gg+", gp_factor, True), ("ggg", ggg_factor, False)], i0, i1, rdd_w)
-        out.SDD, out.SD = res["gg+"]
-        out.DDD, two = res["ggg"]
-        out.DD = two.real
-        out.RDD_H = H
+        r, H, r_jk, Hjk = run(lpos, [("gg+", gp_factor, True), ("ggg", ggg_factor, False)], i0, i1, rdd_w,
+                              jk_pos if jk else None)
+        store("gg+", r, r_jk)
+        store("ggg", r, r_jk)
+        out.RDD_H, out.RDD_H_jk = H, Hjk
         return out
     if want_gp:
         i0, i1 = clip_range(len(pos_shape))
-        res, _ = run(pos_shape, [("gg+", gp_factor, True)], i0, i1)
-        out.SDD, out.SD = res["gg+"]
+        r, _, r_jk, _ = run(pos_shape, [("gg+", gp_factor, True)], i0, i1, None, jk_shape if jk else None)
+        store("gg+", r, r_jk)
     if want_ggg:
         i0, i1 = clip_range(len(lpos))
-        res, H = run(lpos, [("ggg", ggg_factor, False)], i0, i1, rdd_w)
-        out.DDD, two = res["ggg"]
-        out.DD = two.real
-        out.RDD_H = H
+        r, H, r_jk, Hjk = run(lpos, [("ggg", ggg_factor, False)], i0, i1, rdd_w, jk_pos if jk else None)
+        store("ggg", r, r_jk)
+        out.RDD_H, out.RDD_H_jk = H, Hjk
     return out
