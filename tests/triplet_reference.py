@@ -66,3 +66,44 @@ def two_point(pos_v, pos_l, w_l, *, L, r_bins, pi_max, los, vertex_weight, axis=
             val = val * e[i] * np.exp(-2j * (phi - beta))
         np.add.at(out, rb, val)
     return out
+
+
+def multipoles_factorised(pos_v, pos_l, w_l, *, L, r_bins, pi_max, n_max, los, vertex_factor,
+                          spin2=False):
+    """Vectorised per-vertex factorisation with separate vertex and leg catalogues (for the
+    random-vertex term RDD with explicit random vertices). Written independently of
+    ``triplet_kernel``; checked against ``triplets`` in the tests. j = k removed.
+    ``spin2``: vertex factor eps, TreeCorr sign (W_{n-1} W_{-n-1}); else W_n W_{-n}."""
+    from scipy.spatial import cKDTree
+    not_los = [a for a in range(3) if a != los]
+    nr = len(r_bins) - 1
+    ns = np.arange(-n_max, n_max + 1)
+    tree = cKDTree(pos_l % L, boxsize=L)
+    lists = tree.query_ball_point(pos_v % L, np.hypot(r_bins[-1], pi_max))
+    cnt = np.array([len(x) for x in lists])
+    iv = np.repeat(np.arange(len(pos_v)), cnt)
+    j = np.concatenate([np.asarray(x, dtype=int) for x in lists]) if cnt.sum() else np.zeros(0, int)
+    sep = pos_v[iv] - pos_l[j]
+    sep -= L * np.round(sep / L)
+    rp = np.hypot(sep[:, not_los[0]], sep[:, not_los[1]])
+    keep = (rp >= r_bins[0]) & (rp < r_bins[-1]) & (sep[:, los] >= -pi_max) & (sep[:, los] < pi_max)
+    iv, j, sep, rp = iv[keep], j[keep], sep[keep], rp[keep]
+    rb = np.minimum(np.searchsorted(r_bins, rp, side="right") - 1, nr - 1)
+    phi = np.arctan2(-sep[:, not_los[1]], -sep[:, not_los[0]])
+    cell = iv * nr + rb
+    M = n_max + 1
+    W = {}
+    for m in range(-M, M + 1):
+        z = w_l[j] * np.exp(1j * m * phi)
+        W[m] = (np.bincount(cell, z.real, len(pos_v) * nr)
+                + 1j * np.bincount(cell, z.imag, len(pos_v) * nr)).reshape(len(pos_v), nr)
+    Z = np.empty((len(ns), nr, nr), dtype=complex)
+    for t, n in enumerate(ns):
+        a, b = (n - 1, -n - 1) if spin2 else (n, -n)
+        Z[t] = np.einsum("i,ia,ib->ab", vertex_factor, W[a], W[b])
+    z = w_l[j] ** 2 * (np.exp(-2j * phi) if spin2 else 1.0)
+    S = (np.bincount(cell, np.real(z), len(pos_v) * nr)
+         + 1j * np.bincount(cell, np.imag(z), len(pos_v) * nr)).reshape(len(pos_v), nr)
+    d = np.arange(nr)
+    Z[:, d, d] -= (vertex_factor[:, None] * S).sum(0)[None, :]
+    return Z

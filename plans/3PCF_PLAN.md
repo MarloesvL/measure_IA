@@ -1,7 +1,7 @@
 # Projected three-point correlations (position–position–shape) for periodic boxes: plan
 
-Status: **draft, December 2026; M0 done (`plans/3PCF_M0_DERIVATION.md`); D1–D4, D6, D7, D12 decided; D5, D8–D11, D13 open.** No code has been written. Branch:
-`feature/threept-prototype` (rebased onto `dev` after the 3D alignment merge, 53f10ac).
+Status: **December 2026; M0, M1 and M2 done; D1–D12 decided, D13 open.** Branch `feature/threept`
+(off `dev`). The prototype is on `feature/threept-prototype`.
 Background: the prototype and design notes in `prototypes/threept/` (method, timings, the case for
 box-only). This plan turns them into milestones and lists the decisions that are still open (§6).
 Nothing below is settled until those decisions are made.
@@ -133,7 +133,7 @@ then checks every term above against an explicit random catalogue. The analogous
 |---|---|---|
 | 0 ✅ | **Derivation note** (`plans/` or `docs/`): read Porth et al. (2024); projection, estimator and random terms in multipole space, normalisation, j = k terms; a scratch check against an explicit random catalogue on a small box | every term of §3 confirmed numerically or corrected |
 | 1 ✅ | Kernel: W_m accumulation, G_n and DDD_n with self-terms, brute-force triplet reference | multipole == brute triplets to ~1e-13 on hand-built and random cases; bit-identity matrix green. **Done:** `src/measureia/triplet_kernel.py` (new; no existing file changed), `tests/test_triplet_kernel.py` + `tests/triplet_reference.py` (35 tests: sign locked, equal to TreeCorr GNN multipoles); 19 s single-core for gg+ at TNG300 density (86k, Π_max 20, n_max 20, 10 bins). `both` runs two neighbour searches (39 s); sharing one when the samples coincide is an M2 option |
-| 2 | Full-sample method: options validation, reduction (raw sums, analytic random terms, estimator), writer, brute / tree / mp | mp == tree == brute; output layout tests |
+| 2 ✅ | Full-sample method: options validation, reduction (raw sums, analytic random terms, estimator), writer, brute / tree / mp | mp == tree == brute; output layout tests. **Done:** `MeasureIABox.measure_3pcf` (`measure_3pcf_box.py`), the analytic terms and the RDD kernel table in `threept_analytic.py`, kernel options `vertex_range`, `rdd_s_grid` and the shared search; `tests/test_box_measure_3pcf.py` (28: brute-force reductions, random terms against explicit randoms, gg+ and ggg nulls, backends, θ bins, responsivity, masks, validation) + 8 kernel tests. Timing at TNG300 density (86k, Π_max 20, n_max 20, 10 bins): `both` 68 s single-core (gg+ and ggg 20 s with the shared search, RDD pair histogram ~30 s, kernel table 18 s, cached per bins and n_max), 15 s on 4 workers with the table cached |
 | 3a | Jackknife: union deletion, no edge correction (D7) | realisation k == full measurement without sub-box k; brute == tree == mp |
 | 3b | **Validation of every analytic random term at realistic densities** (§7a): explicit randoms, null tests, convergence and accuracy of the RDD kernel, limits of validity, timing | every criterion of §7a met; results in `validation/` with a reproducible script and reference outputs |
 | 4 | Validation against external codes and toy catalogues: TreeCorr (padded periodic images), possibly Orpheus, radial-alignment mocks (§7) | agreement at the level set in §7 |
@@ -162,7 +162,19 @@ After M0:
   the bisector). Γ_n is complex; in the ×-projection the real part of Γ(θ) is the + component and
   the imaginary part the × component. Final names are part of D8.
 
-Still open: D5, D8 (method name and output group), D9, D10, D11, D13.
+At M1–M2:
+
+- **D10: a new module, `triplet_kernel.py`,** reusing `pair_kernel`'s sample preparation.
+- **D8: `MeasureIABox.measure_3pcf(dataset_name, corr_type, ...)`,** corr types `gg+` / `ggg` /
+  `both`, output groups `3pcf/gg_plus` and `3pcf/ggg` under the snapshot group.
+- **D9: the object's bins only** (`r_bins`, `pi_max`, `binning`); no per-method overrides.
+- **D5: multipoles, plus optional θ bins** (`num_bins_theta`, bin averages on [0, 2π) from the
+  truncated multipole sum; `n_max` defaults to 20).
+- **D11: worker pool plus a shared neighbour search** for `both` when the shape and position
+  samples coincide.
+- **Sign: TreeCorr's,** ε e^{−2iζ} = e₊ − i e× (see §2).
+
+Still open: D13.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
@@ -170,13 +182,13 @@ Still open: D5, D8 (method name and output group), D9, D10, D11, D13.
 | D2 ✅ | Separations | projected (r_p legs, Π cut per leg) only, or also 3D-separation triangles | projected only, as V26 |
 | D3 ✅ | Shape projection | ×-projection (V26, Porth et al. 2024); relative to leg j (the prototype); triangle centroid (TreeCorr's GGG choice, Schneider & Lombardi 2003) | ×-projection: it matches V26, makes the random terms symmetric (n = ±1), and converts to the centroid projection by a phase factor |
 | D4 ✅ | Line of sight | per-leg |Π| < Π_max, integrated (one slab); or binned in Π | per-leg, integrated, as V26 |
-| D5 | Output | multipoles; binned θ; or both | multipoles as the native output, optionally converted to θ bins. V26 uses n_max = 100 and 200 θ bins; the conversion needs n_max well above the number of θ bins (Gibbs, §3 of the prototype README) |
+| D5 ✅ | Output | multipoles; binned θ; or both | multipoles as the native output, optionally converted to θ bins. V26 uses n_max = 100 and 200 θ bins; the conversion needs n_max well above the number of θ bins (Gibbs, §3 of the prototype README) |
 | D6 ✅ | What is written | the connected estimator Γ_n only; also the raw sums (SDD_n, DDD_n, the n = ±1 random terms, RRR) for recombination; also a triangle mean G/DDD (like ED) | Γ_n plus the raw sums, so users can recombine (e.g. after jackknife or for other estimators) |
 | D7 ✅ | Jackknife | none at first; union deletion without edge correction; or with an edge correction for the triplet random terms | union deletion without edge correction first (V26 also uses a plain jackknife, 192 sub-volumes thinner along the line of sight). An edge-corrected version would be new mathematics and can follow |
-| D8 | API | method name, `corr_type` names, output group | to choose (e.g. `measure_zeta_box`, corr types `ggI` / `ggg`, group `3pt/`) |
-| D9 | Binning | reuse the object's r_p bins and `pi_max`, or separate arguments on the method | defaults from the object, overridable on the method (the 3PCF grid is n_r², so fewer bins are typical) |
+| D8 ✅ | API | method name, `corr_type` names, output group | to choose (e.g. `measure_zeta_box`, corr types `ggI` / `ggg`, group `3pt/`) |
+| D9 ✅ | Binning | reuse the object's r_p bins and `pi_max`, or separate arguments on the method | defaults from the object, overridable on the method (the 3PCF grid is n_r², so fewer bins are typical) |
 | D10 ✅ | Where the kernel lives | `pair_kernel.py` (kernel refactor rule: every counting loop in one place), or a new `triplet_kernel.py` reusing its query helpers | a new module that reuses `pair_kernel`'s sample preparation and neighbour query; it is a different accumulation, not another pair weight |
-| D11 | Performance scope | plain numpy (as the prototype) plus the worker pool; or also look at the neighbour search (50–75% of the prototype's time) | numpy plus the worker pool first; the neighbour search is shared with the 2-point code and is a separate piece of work |
+| D11 ✅ | Performance scope | plain numpy (as the prototype) plus the worker pool; or also look at the neighbour search (50–75% of the prototype's time) | numpy plus the worker pool first; the neighbour search is shared with the 2-point code and is a separate piece of work |
 | D12 ✅ | Responsivity | divide ε by 2R, as measureia's g+; or not, as V26 | divide by 2R, for consistency with the package's 2-point g+ (then a V26 comparison needs the factor) |
 | D13 | Aperture-mass statistics | out of scope; or a later conversion from the multipoles (V26's ⟨NNM_ap⟩, via Orpheus) | out of scope for this plan; the multipole output is what such a conversion needs |
 

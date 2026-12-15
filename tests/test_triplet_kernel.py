@@ -375,3 +375,82 @@ def test_returns_triplet_grids():
     assert isinstance(g, TripletGrids)
     np.testing.assert_array_equal(g.n, _ns(2))
     assert g.DDD.shape == (5, 4, 4) and g.DD.shape == (4,)
+
+
+# ---------------------------------------------------------------------------
+# 6. M2 kernel options: vertex ranges, the shared 'both' search, the RDD histogram
+# ---------------------------------------------------------------------------
+
+def _m2_sample(rng, n_pos=400, n_shape=300, same=True):
+    pos = _clustered(n_pos, rng, L=_L, sigma=1.5)
+    pos_s = pos if same else _clustered(n_shape, rng, L=_L, sigma=1.5)
+    axis, e = _shapes(len(pos_s), rng)
+    w = rng.uniform(0.5, 1.5, len(pos))
+    ws = w if same else rng.uniform(0.5, 1.5, len(pos_s))
+    return SampleSet(pos=pos, pos_shape=pos_s, weight=w, weight_shape=ws, axis_direction=axis, e=e,
+                     LOS_ind=2, not_LOS=np.array([0, 1]))
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_vertex_ranges_partition_the_sums(same):
+    """Accumulating disjoint vertex ranges and adding them gives the full result (the mp workers)."""
+    rng = np.random.default_rng(_SEED + 80)
+    ss = _m2_sample(rng, same=same)
+    kw = dict(r_bins=_RBINS, pi_max=_PIMAX, n_max=3, boxsize=_L, stats="both", rdd_s_grid=np.linspace(0, 8, 41))
+    full = accumulate_triplets(ss, **kw)
+    parts = [accumulate_triplets(ss, vertex_range=(i, i + 70), chunk_size=25, **kw) for i in range(0, 400, 70)]
+    for name in ("SDD", "SD", "DDD", "DD", "RDD_H"):
+        tot = sum(getattr(p, name) for p in parts)
+        ref = getattr(full, name)
+        np.testing.assert_allclose(tot, ref, rtol=1e-11, atol=1e-12 * np.abs(ref).max())
+
+
+def test_shared_search_equals_separate_runs():
+    """'both' on one sample (one shared neighbour search) == the gg+ and ggg runs apart."""
+    rng = np.random.default_rng(_SEED + 81)
+    ss = _m2_sample(rng)
+    kw = dict(r_bins=_RBINS, pi_max=_PIMAX, n_max=4, boxsize=_L)
+    both = accumulate_triplets(ss, stats="both", **kw)
+    gp = accumulate_triplets(ss, stats="gg+", **kw)
+    gg = accumulate_triplets(ss, stats="ggg", **kw)
+    np.testing.assert_allclose(both.SDD, gp.SDD, rtol=1e-12, atol=1e-14)
+    np.testing.assert_allclose(both.SD, gp.SD, rtol=1e-12, atol=1e-14)
+    np.testing.assert_allclose(both.DDD, gg.DDD, rtol=1e-12, atol=1e-14)
+    np.testing.assert_allclose(both.DD, gg.DD, rtol=1e-12)
+
+
+@pytest.mark.parametrize("backend", ["tree", "brute"])
+def test_rdd_histogram_matches_pair_sum(backend):
+    """H[s node] = sum_{j != k} w_j w_k (2 pi_max - |dz|)_+ with linear weights to the nodes."""
+    rng = np.random.default_rng(_SEED + 82)
+    ss = _m2_sample(rng, n_pos=250)
+    grid = np.concatenate([np.linspace(0, 0.5, 6)[:-1], np.geomspace(0.5, 8, 30)])
+    t = accumulate_triplets(ss, r_bins=_RBINS, pi_max=_PIMAX, n_max=0, boxsize=_L, stats="ggg",
+                            backend=backend, rdd_s_grid=grid, chunk_size=60)
+    pos, w = ss.pos, ss.weight
+    d = pos[None, :, :] - pos[:, None, :]
+    d -= _L * np.round(d / _L)
+    s = np.hypot(d[..., 0], d[..., 1])
+    T = 2 * _PIMAX - np.abs(d[..., 2])
+    keep = (s < grid[-1]) & (T > 0) & ~np.eye(len(pos), dtype=bool)
+    ww = (w[:, None] * w[None, :] * T)[keep]
+    s = s[keep]
+    H = np.zeros(len(grid))
+    for x, v in zip(s, ww):
+        i = min(np.searchsorted(grid, x, side="right") - 1, len(grid) - 2)
+        f = (x - grid[i]) / (grid[i + 1] - grid[i])
+        H[i] += v * (1 - f)
+        H[i + 1] += v * f
+    np.testing.assert_allclose(t.RDD_H, H, rtol=1e-11, atol=1e-11 * H.max())
+
+
+@pytest.mark.parametrize("kwargs, match", [
+    (dict(stats="gg+", rdd_s_grid=np.linspace(0, 8, 9)), "only used"),
+    (dict(stats="ggg", rdd_s_grid=np.linspace(0.1, 8, 9)), "start at 0"),
+    (dict(stats="ggg", rdd_s_grid=np.linspace(0, 31, 9)), "half the box"),
+])
+def test_invalid_rdd_grid(kwargs, match):
+    rng = np.random.default_rng(2)
+    ss = _m2_sample(rng, n_pos=20)
+    with pytest.raises(ValueError, match=match):
+        accumulate_triplets(ss, r_bins=_RBINS, pi_max=_PIMAX, n_max=1, boxsize=_L, **kwargs)

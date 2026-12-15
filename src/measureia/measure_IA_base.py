@@ -116,6 +116,17 @@ PRODUCTS_3D = {
 	"all": ["3d/xi_gg", "3d/xi_g_plus", "3d/xi_plus_plus", "3d/ED", "3d/EE"],
 }
 
+#: corr_type values of the projected three-point correlations (``measure_3pcf``): 'gg+' has the
+#: shape galaxy at the vertex and two position galaxies on the legs (Vedder et al. 2026's ggI),
+#: 'ggg' is positions only, 'both' is both.
+CORR_TYPES_3PCF = ("gg+", "ggg", "both")
+#: Output groups (under the snapshot group) that each 3PCF corr_type writes.
+PRODUCTS_3PCF = {
+	"gg+": ["3pcf/gg_plus"],
+	"ggg": ["3pcf/ggg"],
+	"both": ["3pcf/gg_plus", "3pcf/ggg"],
+}
+
 
 def count_overlap(positions_a, positions_b):
 	"""Number of rows present in both coordinate arrays, matched exactly.

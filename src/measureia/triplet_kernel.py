@@ -86,6 +86,7 @@ class TripletGrids:
     SD: Optional[np.ndarray] = None    # (nr,) complex, sum_i w_i eps_i W_{-2}(i, r) = S+D - i SxD
     DDD: Optional[np.ndarray] = None   # (2 n_max + 1, nr, nr) complex, ggg
     DD: Optional[np.ndarray] = None    # (nr,) float, sum_i w_i W_0(i, r), position vertices
+    RDD_H: Optional[np.ndarray] = None  # (n_s,) RDD pair histogram on rdd_s_grid (threept_analytic)
 
 
 def _validate(r_bins, pi_max, n_max, boxsize, stats, backend):
@@ -162,8 +163,35 @@ def _w(W, m):
     return W[m] if m >= 0 else np.conj(W[-m])
 
 
+def _pair_histogram_chunk(vpos, vw, lpos, lw, iv, k, vidx, *, boxsize, LOS_ind, not_LOS, pi_max, s_grid):
+    """RDD pair histogram of one chunk of position vertices (see ``accumulate_triplets``).
+
+    ``iv`` indexes the chunk's vertices and ``k`` the candidate partners (any superset of the pairs
+    with ``s < s_grid[-1]`` and ``|dz| < 2 pi_max``). Each unordered pair is kept once, by its
+    lower-index galaxy (``k > j``), and counted twice, so a partition of the vertices into ranges
+    still adds up to the full sum over ordered pairs ``j != k``."""
+    H = np.zeros(len(s_grid))
+    keep = k > vidx[iv]
+    iv, k = iv[keep], k[keep]
+    if len(k) == 0:
+        return H
+    sep = lpos[k] - vpos[iv]
+    sep -= boxsize * np.round(sep / boxsize)
+    s = np.hypot(sep[:, not_LOS[0]], sep[:, not_LOS[1]])
+    T = 2.0 * pi_max - np.abs(sep[:, LOS_ind])
+    keep = (s < s_grid[-1]) & (T > 0)
+    s, T, iv, k = s[keep], T[keep], iv[keep], k[keep]
+    ww = 2.0 * vw[iv] * lw[k] * T
+    lo = np.clip(np.searchsorted(s_grid, s, side="right") - 1, 0, len(s_grid) - 2)
+    f = (s - s_grid[lo]) / (s_grid[lo + 1] - s_grid[lo])
+    H += np.bincount(lo, weights=ww * (1.0 - f), minlength=len(s_grid))
+    H += np.bincount(lo + 1, weights=ww * f, minlength=len(s_grid))
+    return H
+
+
 def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg+",
-                        binning="log", backend="tree", chunk_size=1000, pos_tree=None):
+                        binning="log", backend="tree", chunk_size=1000, pos_tree=None,
+                        vertex_range=None, rdd_s_grid=None):
     """Accumulate the raw triplet multipoles of a periodic box.
 
     Parameters
@@ -191,11 +219,27 @@ def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg
     chunk_size : int
         Vertices per chunk (memory ~ ``chunk_size * len(r_bins) * n_max``).
     pos_tree : scipy.spatial.KDTree, optional
-        A prebuilt periodic tree on ``sample_set.pos``.
+        A prebuilt periodic tree on ``sample_set.pos`` (wrapped into the box).
+    vertex_range : (int, int), optional
+        Only vertices ``[i0, i1)`` (of the shape sample for gg+, of the position sample for ggg and
+        the RDD histogram, each clipped to its own length), for the multiprocessing workers. The
+        sums over a partition of the vertices add up to the full result. Default: all.
+    rdd_s_grid : ndarray, optional
+        With ggg: also accumulate the pair histogram of the analytic random-vertex term
+        (``threept_analytic``), ``H[s node] = sum_{j != k} w_j w_k (2 pi_max - |dz_jk|)_+`` over
+        ordered position pairs with projected separation ``s_jk < s_grid[-1]``, assigned to the
+        two nearest nodes of the (increasing, possibly non-uniform) grid with linear weights.
+        Needs ``2 r_max`` and ``2 pi_max`` within half the box.
 
     Returns
     -------
     TripletGrids
+
+    Notes
+    -----
+    For ``"both"`` with the shape and position samples at identical positions, the two
+    statistics share one neighbour search per vertex chunk (their vertices and legs coincide);
+    the results are the same as two separate runs.
     """
     r_bins = _validate(r_bins, pi_max, n_max, boxsize, stats, backend)
     n_max = int(n_max)
@@ -208,6 +252,18 @@ def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg
     lw = np.asarray(sample_set.weight, dtype=float)
     ns = np.arange(-n_max, n_max + 1)
     out = TripletGrids(n=ns)
+    want_gp = stats in ("gg+", "both")
+    want_ggg = stats in ("ggg", "both")
+    if rdd_s_grid is not None:
+        rdd_s_grid = np.asarray(rdd_s_grid, dtype=float)
+        if not want_ggg:
+            raise ValueError("triplet_kernel: rdd_s_grid is only used with stats 'ggg' or 'both'.")
+        if (rdd_s_grid.ndim != 1 or len(rdd_s_grid) < 2 or rdd_s_grid[0] != 0
+                or np.any(np.diff(rdd_s_grid) <= 0)):
+            raise ValueError("triplet_kernel: rdd_s_grid must be increasing and start at 0.")
+        if rdd_s_grid[-1] > boxsize / 2 or 2 * pi_max > boxsize / 2:
+            raise ValueError("triplet_kernel: the RDD pair histogram needs s_grid[-1] and 2 pi_max "
+                             "within half the box size.")
 
     if backend == "tree" and pos_tree is None:
         pos_tree = KDTree(lpos % boxsize, boxsize=boxsize)
@@ -215,52 +271,101 @@ def accumulate_triplets(sample_set, *, r_bins, pi_max, n_max, boxsize, stats="gg
     geom = dict(boxsize=boxsize, r_bins=r_bins, pi_max=pi_max, LOS_ind=LOS_ind,
                 not_LOS=not_LOS, bin_index=bin_index)
 
-    def candidates(vchunk):
+    def candidates(vchunk, radius):
         if backend == "tree":
-            return pos_tree.query_ball_point(vchunk % boxsize, query_r)
+            return pos_tree.query_ball_point(vchunk % boxsize, radius)
         everything = np.arange(len(lpos))
         return [everything] * len(vchunk)
 
-    def run(vpos, vfac, spin2):
-        """Sum the multipoles and the 2-point sum over all vertices; vfac = vertex factor."""
-        m_max = n_max + 1 if spin2 else n_max
-        m_max = max(m_max, 2 if spin2 else 0)
-        Z = np.zeros((len(ns), nr, nr), dtype=complex)
-        two = np.zeros(nr, dtype=complex)
+    def rdd_candidates(vchunk):
+        """(chunk vertex, partner) index arrays of the RDD pairs: a Chebyshev box around the
+        cylinder, from C without per-vertex lists (the pair histogram dominates otherwise)."""
+        if backend == "tree":
+            half = max(rdd_s_grid[-1], 2.0 * pi_max)
+            sub = KDTree(vchunk % boxsize, boxsize=boxsize)
+            m = sub.sparse_distance_matrix(pos_tree, half, p=np.inf, output_type="ndarray")
+            return m["i"], m["j"]
+        n_l = len(lpos)
+        return np.repeat(np.arange(len(vchunk)), n_l), np.tile(np.arange(n_l), len(vchunk))
+
+    def clip_range(n_vertices):
+        if vertex_range is None:
+            return 0, n_vertices
+        return min(max(vertex_range[0], 0), n_vertices), min(max(vertex_range[1], 0), n_vertices)
+
+    def run(vpos, factors, i0, i1, rdd_w=None):
+        """Sum the multipoles and 2-point sums of every (name, vertex factor, spin2) in
+        ``factors`` over vertices [i0, i1), sharing one neighbour search per chunk. With
+        ``rdd_w`` (the vertex weights), also the RDD pair histogram of the same vertices."""
+        m_max = max(n_max + 1 if spin2 else n_max for _, _, spin2 in factors)
+        m_max = max(m_max, 2 if any(spin2 for _, _, spin2 in factors) else 0)
+        res = {name: (np.zeros((len(ns), nr, nr), dtype=complex), np.zeros(nr, dtype=complex))
+               for name, _, _ in factors}
+        H = np.zeros(len(rdd_s_grid)) if rdd_w is not None else None
         diag = np.arange(nr)
-        for c0 in range(0, len(vpos), chunk_size):
-            vc = vpos[c0:c0 + chunk_size]
-            fc = vfac[c0:c0 + chunk_size]
-            iv, rb, u, j = _vertex_legs(vc, lpos, cand=candidates(vc), **geom)
+        for c0 in range(i0, i1, chunk_size):
+            c1 = min(c0 + chunk_size, i1)
+            vc = vpos[c0:c1]
+            if rdd_w is not None:
+                piv, pk = rdd_candidates(vc)
+                H += _pair_histogram_chunk(
+                    vc, rdd_w[c0:c1], lpos, lw, piv, pk, np.arange(c0, c1), boxsize=boxsize,
+                    LOS_ind=LOS_ind, not_LOS=not_LOS, pi_max=pi_max, s_grid=rdd_s_grid)
+            iv, rb, u, j = _vertex_legs(vc, lpos, cand=candidates(vc, query_r), **geom)
             if len(iv) == 0:
                 continue
             wj = lw[j]
             W = _w_sums(len(vc), nr, iv, rb, u, wj, m_max)
             cell = iv * nr + rb
-            if spin2:
-                for t, n in enumerate(ns):
-                    Z[t] += (fc[:, None] * _w(W, n - 1)).T @ _w(W, -n - 1)
-                selfz = wj ** 2 * np.conj(u) ** 2                      # j = k: e^{-2 i phi_j}
-                two += (fc[:, None] * np.conj(W[2])).sum(0)            # W_{-2}
-            else:
-                for t, n in enumerate(ns):
-                    Z[t] += (fc[:, None] * _w(W, n)).T @ _w(W, -n)
-                selfz = (wj ** 2).astype(complex)
-                two += (fc[:, None] * W[0]).sum(0)
-            S = (np.bincount(cell, weights=selfz.real, minlength=len(vc) * nr)
-                 + 1j * np.bincount(cell, weights=selfz.imag, minlength=len(vc) * nr)).reshape(len(vc), nr)
-            Z[:, diag, diag] -= (fc[:, None] * S).sum(0)[None, :]
-        return Z, two
+            for name, vfac, spin2 in factors:
+                Z, two = res[name]
+                fc = vfac[c0:c1]
+                if spin2:
+                    for t, n in enumerate(ns):
+                        Z[t] += (fc[:, None] * _w(W, n - 1)).T @ _w(W, -n - 1)
+                    selfz = wj ** 2 * np.conj(u) ** 2                  # j = k: e^{-2 i phi_j}
+                    two += (fc[:, None] * np.conj(W[2])).sum(0)        # W_{-2}
+                else:
+                    for t, n in enumerate(ns):
+                        Z[t] += (fc[:, None] * _w(W, n)).T @ _w(W, -n)
+                    selfz = (wj ** 2).astype(complex)
+                    two += (fc[:, None] * W[0]).sum(0)
+                S = (np.bincount(cell, weights=selfz.real, minlength=len(vc) * nr)
+                     + 1j * np.bincount(cell, weights=selfz.imag, minlength=len(vc) * nr)
+                     ).reshape(len(vc), nr)
+                Z[:, diag, diag] -= (fc[:, None] * S).sum(0)[None, :]
+        return res, H
 
-    if stats in ("gg+", "both"):
+    gp_factor = None
+    if want_gp:
         if sample_set.axis_direction is None or sample_set.e is None:
             raise ValueError("triplet_kernel: gg+ needs the shape sample's axis_direction and e.")
         a = np.asarray(sample_set.axis_direction, dtype=float)
         eps = np.asarray(sample_set.e, dtype=float) * (a[:, 0] + 1j * a[:, 1]) ** 2
-        vfac = np.asarray(sample_set.weight_shape, dtype=float) * eps
-        vfac[~np.isfinite(vfac)] = 0.0                                 # as the 2-point e_+ NaN rule
-        out.SDD, out.SD = run(np.asarray(sample_set.pos_shape, dtype=float), vfac, True)
-    if stats in ("ggg", "both"):
-        Z, two = run(lpos, lw.astype(complex), False)
-        out.DDD, out.DD = Z, two.real
+        gp_factor = np.asarray(sample_set.weight_shape, dtype=float) * eps
+        gp_factor[~np.isfinite(gp_factor)] = 0.0                       # as the 2-point e_+ NaN rule
+    ggg_factor = lw.astype(complex)
+    pos_shape = np.asarray(sample_set.pos_shape, dtype=float)
+    shared = (want_gp and want_ggg and pos_shape.shape == lpos.shape
+              and np.array_equal(pos_shape, lpos))
+    rdd_w = lw if (rdd_s_grid is not None) else None
+
+    if shared:
+        i0, i1 = clip_range(len(lpos))
+        res, H = run(lpos, [("gg+", gp_factor, True), ("ggg", ggg_factor, False)], i0, i1, rdd_w)
+        out.SDD, out.SD = res["gg+"]
+        out.DDD, two = res["ggg"]
+        out.DD = two.real
+        out.RDD_H = H
+        return out
+    if want_gp:
+        i0, i1 = clip_range(len(pos_shape))
+        res, _ = run(pos_shape, [("gg+", gp_factor, True)], i0, i1)
+        out.SDD, out.SD = res["gg+"]
+    if want_ggg:
+        i0, i1 = clip_range(len(lpos))
+        res, H = run(lpos, [("ggg", ggg_factor, False)], i0, i1, rdd_w)
+        out.DDD, two = res["ggg"]
+        out.DD = two.real
+        out.RDD_H = H
     return out

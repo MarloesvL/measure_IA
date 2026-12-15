@@ -8,14 +8,15 @@ from .measure_jackknife import MeasureJackknife
 from .measure_galaxy_box import MeasureGalaxyContributionsBox
 from .measure_3d_box import Measure3DBox
 from .measure_3d_box_jk import Measure3DBoxJackknife
+from .measure_3pcf_box import Measure3PCFBox
 from .check_input import CheckInput
 from .measure_IA_base import (W_PRODUCTS, M_PRODUCTS, CORR_TYPES, SHAPE_SHAPE_CORR_TYPES, CORR_TYPES_3D,
-							  SHAPE_SHAPE_CORR_TYPES_3D, PRODUCTS_3D)
+							  SHAPE_SHAPE_CORR_TYPES_3D, PRODUCTS_3D, CORR_TYPES_3PCF)
 from . import worker_pool
 
 
 class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, MeasureMBoxJackknife, MeasureJackknife,
-				   MeasureGalaxyContributionsBox, Measure3DBoxJackknife, Measure3DBox, CheckInput):
+				   MeasureGalaxyContributionsBox, Measure3DBoxJackknife, Measure3DBox, Measure3PCFBox, CheckInput):
 	r"""Manages the IA correlation function measurement methods used in the MeasureIA package based on speed and input.
 	This class is used to call the methods that measure $w_{gg}$, $w_{g+}$ and multipoles for simulations in cartesian
 	coordinates. Depending on the input parameters, various correlations incl covariance estimates are measured for
@@ -243,6 +244,40 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			from .box_jk_analytic import check_half_box
 			check_half_box(self.boxsize, self.r_bins, np.array([-1.0, 1.0]), "rmu")
 		return L, edge_correction
+
+	def _validate_measure_3pcf_options(self, corr_type, n_max, num_bins_theta, num_jk, responsivity):
+		"""Validates the options of ``measure_3pcf`` before any counting."""
+		if self.data is None:
+			raise ValueError("measure_3pcf needs a data dictionary; this object was built with data=None.")
+		if "RA" in self.data:
+			raise TypeError("Given data is lightcone data (contains 'RA'). The 3PCF is box-only.")
+		if corr_type not in CORR_TYPES_3PCF:
+			raise ValueError(f"Unknown corr_type {corr_type!r} for measure_3pcf. Choose from {list(CORR_TYPES_3PCF)}.")
+		if corr_type in ("gg+", "both"):
+			self._require_projected_axes("measure_3pcf")
+		if self.data.get("LOS") is None:
+			raise ValueError("measure_3pcf needs a line of sight: give 'LOS' (0, 1 or 2) in the data dictionary.")
+		if not (isinstance(n_max, (int, np.integer)) and not isinstance(n_max, bool) and n_max >= 0):
+			raise ValueError(f"n_max must be an integer >= 0, got {n_max!r}.")
+		if num_bins_theta is not None and not (isinstance(num_bins_theta, (int, np.integer))
+											   and not isinstance(num_bins_theta, bool) and num_bins_theta >= 1):
+			raise ValueError(f"num_bins_theta must be None or an integer >= 1, got {num_bins_theta!r}.")
+		if not isinstance(responsivity, (bool, np.bool_)):
+			raise TypeError(f"responsivity must be True or False, got {responsivity!r}.")
+		if not (isinstance(num_jk, (int, np.integer)) and not isinstance(num_jk, bool) and num_jk >= 0):
+			raise ValueError(f"num_jk must be an integer >= 0, got {num_jk!r}.")
+		if num_jk > 0:
+			raise NotImplementedError("The 3PCF jackknife is not implemented yet (milestone M3a of the 3PCF plan).")
+		if self.r_bins[0] <= 0:
+			raise ValueError("measure_3pcf needs the smallest separation bin edge to be > 0 (the position angle of a "
+							 "leg at r_p = 0 is undefined).")
+		pi_max = float(self.pi_bins[-1])
+		if self.r_max > self.boxsize / 2 or pi_max > self.boxsize / 2:
+			raise ValueError("measure_3pcf needs r_max and pi_max to be at most half the box size.")
+		if corr_type in ("ggg", "both") and (self.r_max > self.boxsize / 4 or pi_max > self.boxsize / 4):
+			raise ValueError(
+				"The ggg 3PCF needs r_max and pi_max to be at most a quarter of the box size: its analytic random-"
+				"vertex term pairs galaxies up to 2 r_max apart in projection and 2 pi_max along the line of sight.")
 
 	def _box_jk_edge_correction_applies(self, jk_edge_correction, num_jk, corr_type, kind):
 		"""Validates ``jk_edge_correction`` and returns whether the analytic edge correction of the
@@ -656,6 +691,80 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			self._measure_xi_r_3d_box_brute(dataset_name, masks=masks)
 		return
 
+
+	def measure_3pcf(self, dataset_name, corr_type, n_max=20, num_bins_theta=None, num_jk=0, temp_file_path=None,
+					 masks=None, ellipticity='distortion', chunk_size=1000, responsivity=True):
+		r"""Measures the projected three-point correlations of a periodic box as multipoles in the angle between the
+		two legs of each triangle. Box only.
+
+		Each triangle has a vertex galaxy and two position-sample galaxies on its legs, at projected separations
+		$r_1$ and $r_2$ (the object's ``r_bins``), each within $|\Pi| < \Pi_{max}$ of the vertex (the object's
+		``pi_max``); the third side is unconstrained. With $\theta$ the angle from leg 1 to leg 2, the multipoles
+		are $X(r_1, r_2, \theta) = \sum_n X_n(r_1, r_2) e^{in\theta}$.
+
+		Parameters
+		----------
+		dataset_name : str
+			Name of the dataset in the output file.
+		corr_type : str
+			Which statistics to measure:
+
+			- 'gg+': $\Gamma_n$, the shape galaxy at the vertex (Vedder et al. 2026's ggI). The shape is projected
+			  on the bisector of the two legs and each triangle carries $\epsilon e^{-2i\zeta} = e_+ - i e_\times$
+			  (TreeCorr's sign): Re $\Gamma$ is the radial-positive + component, Im $\Gamma$ is *minus* the cross
+			  component of the package's 2-point convention. Divided by the responsivity 2R.
+			- 'ggg': $\zeta_n$, positions only.
+			- 'both': both.
+		n_max : int, optional
+			Largest multipole; $n = -n_{max} \dots n_{max}$ are written. Default is 20.
+		num_bins_theta : int or NoneType, optional
+			If given, also write the bin-averaged $X(r_1, r_2, \theta)$ on that many equal $\theta$ bins in
+			$[0, 2\pi)$, converted from the multipoles. Use $n_{max}$ well above it (the truncated sum rings).
+		num_jk : int, optional
+			Jackknife covariance; not implemented yet (0 only).
+		temp_file_path : str, NoneType or bool, optional
+			Path to where the data is temporarily stored, as in measure_xi_w. False selects the brute backend.
+		masks : dict or NoneType, optional
+			Masks in the same form as the data dictionary. Default is None.
+		ellipticity : str, optional
+			'distortion' or 'ellipticity', as in measure_xi_w. Default is 'distortion'.
+		chunk_size : int, optional
+			Number of vertices per multiprocessing task. Default is 1000.
+		responsivity : bool, optional
+			Divide the 'gg+' shapes by 2R, as measure_xi_w does. Default is True.
+
+		Notes
+		-----
+		Estimators (plans/3PCF_PLAN.md; analytic random terms of a uniform periodic box, no random catalogues):
+		$\Gamma_n = (SDD - SRD - SDR)_n / RRR_0$ and $\zeta_n = [DDD - RDD - \delta_{n0}(DDR + DRD - 2RRR)]_n / RRR_0$,
+		where $RDD$ is computed analytically from the data's pair counts. Output groups (under the snapshot group):
+		'3pcf/gg_plus' and '3pcf/ggg', holding the statistic, every term, the mode indices ('_n') and the separation
+		bin centres ('_r'). 'ggg' needs r_max and pi_max at most a quarter of the box.
+		"""
+		masks = self.rename_input_keys(masks, self._input_name_map)
+		self._validate_measure_3pcf_options(corr_type, n_max, num_bins_theta, num_jk, responsivity)
+		# read by the backends, and by the multiprocessing workers through the pickled self
+		self._opts_3pcf = dict(corr_type=corr_type, n_max=int(n_max), num_bins_theta=num_bins_theta,
+							   ellipticity=ellipticity, responsivity=bool(responsivity))
+
+		if temp_file_path == False:
+			temp_storage = False
+			temp_file_path = None
+		else:
+			temp_storage = True
+		if temp_storage and temp_file_path == None:
+			raise ValueError(
+				"Input temp_file_path for faster computation. Do not want to save data temporarily? Input "
+				"temp_file_path=False.")
+
+		if self.num_nodes > 1 and temp_storage:
+			self._measure_3pcf_box_multiprocessing(dataset_name, temp_file_path, masks=masks, chunk_size=chunk_size,
+												   num_nodes=self.num_nodes)
+		elif temp_storage:
+			self._measure_3pcf_box_tree(dataset_name, masks=masks)
+		else:
+			self._measure_3pcf_box_brute(dataset_name, masks=masks)
+		return
 
 if __name__ == "__main__":
 	pass
