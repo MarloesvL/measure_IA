@@ -136,6 +136,9 @@ How to read the table:
 - **Size.** At fixed density, the cost grows in proportion to the volume (or $N$).
 - **$n_\mathrm{max}$.** Going from 20 to 100 makes the triplet pass 2.6× slower. It also makes the kernel
   table cost about 7 min on one core instead of 30 s; with `num_nodes > 1` the table is built in parallel.
+- **Separation bins ($ggg$ only).** The kernel table's cost grows roughly with the cube of the number of
+  bins: about 10× for 20 bins and 100× for 40. Above 500 MB the table is not kept but computed one bin pair at
+  a time, so memory stays small; each call then recomputes it.
 - **$\Pi_\mathrm{max}$.** Raising it from 20 to 50 makes the triplet pass about 4× slower. The $RDD$ pair
   sum of $ggg$ grows faster still, because its neighbour search covers a cube rather than a cylinder.
 

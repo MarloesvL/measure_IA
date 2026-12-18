@@ -163,6 +163,13 @@ mi.measure_3pcf(dataset_name="ds1", corr_type="both", n_max=20, num_bins_theta=1
 
 **Cost.** The first call in a session also builds the kernel table of the $RDD$ term, once per binning and
 $n_\mathrm{max}$. For 10 separation bins it takes about 30 s on one core at $n_\mathrm{max} = 20$, and about
-7 minutes at $n_\mathrm{max} = 100$. It is built in parallel when `num_nodes > 1`, and later calls reuse it. Rough timings are on [Performance](performance.md).
+7 minutes at $n_\mathrm{max} = 100$. It is built in parallel when `num_nodes > 1`, and later calls reuse it.
+- **Number of bins.** The cost grows roughly with the cube of the number of separation bins: about 10× for 20
+  bins and 100× for 40 bins, at $n_\mathrm{max} = 20$. Only `'ggg'` pays it; `'gg+'` does not use the table.
+- **Memory.** A table above 500 MB (from about 20 bins at $n_\mathrm{max} = 20$, or 13 at
+  $n_\mathrm{max} = 100$) is not kept: the kernel is computed one bin pair at a time instead. Memory then
+  stays small, but every call computes the kernel again.
+
+Rough timings are on [Performance](performance.md).
 
 The box example notebook ends with a 3PCF measurement of the radial-alignment mock.

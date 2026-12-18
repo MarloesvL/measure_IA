@@ -203,6 +203,24 @@ At M3b:
 
 At M5: D13, aperture-mass statistics, is out of scope for this plan.
 
+After M5 (2026-12-18):
+
+- **The RDD kernel table is streamed above 500 MB** (`RDD_TABLE_MAX_MB`; user decision). The table
+  holds (n_max + 1) n_r² values per s node, and the s grid grows with n_r² because it holds every kink.
+  So it takes 41 MB at 10 bins and 7.5 GB at 40 bins (n_max 20), and its cost grows with about n_r³.
+  - Above the limit, `rdd_terms` computes the kernel per bin pair, contracts it with every histogram
+    (the full sample and all jackknife realisations in one call) and discards it.
+  - The normalisation is linear, so it is applied to the contracted sums. The result equals the table
+    to 1e-12; tests cover both routes, serial and on the pool.
+  - The in-memory cache is bounded by the same 500 MB.
+  - Measured: 20 bins, n_max 20, N_jk 27: peak memory 369 MB for the whole measurement, where the table
+    alone would be 518 MB.
+- **Not taken: adaptive per-pair Chebyshev interpolation of the kernel.** Its accuracy was ~1e-6. It
+  needed 1.9–4.1× fewer kernel evaluations at 20–40 bins (n_max 20), but 2.4× more at 10 bins and
+  n_max 100, where the kernel oscillates in s. That speed-up, in one regime only, did not justify a new
+  approximation and its revalidation. Making each kernel evaluation cheaper is a separate, later
+  optimisation.
+
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
 | D1 ✅ | Which statistics | (a) ggI, shape at the vertex; (b) also ggg (DDD) as a product; (c) also gII and III, as in V26 | (a) + (b). gII and III factorise just as well in the ×-projection (a leg-end shape is projected on its own leg, which shifts that leg's mode index), but their random terms (RSS, RRS) are overlap integrals, not a δ_{m0}, so they are a later step |

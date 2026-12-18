@@ -175,7 +175,11 @@ def _kernel_pair(a_lo, a_hi, b_lo, b_hi, s, n_max, xr, wr, xa, wa):
 
 
 _KERNEL_CACHE = {}
-_KERNEL_CACHE_SIZE = 4
+#: Largest RDD kernel table, in MB, that is built in full and kept in memory. A larger one would cost
+#: too much memory: its size grows with ``n_max`` times the square of the number of separation bins times
+#: the ``s`` grid, which itself grows with that square. Above it, ``rdd_terms`` streams the kernel pair by
+#: pair instead (``_rdd_streamed``). The in-memory cache holds at most this much in total.
+RDD_TABLE_MAX_MB = 500.0
 
 
 def kernel_quadrature(n_max):
@@ -194,12 +198,20 @@ def rdd_kernel_table(r_bins, s_grid, n_max, n_rho=None, n_alpha=None, s_chunk=16
     key = (tuple(np.asarray(r_bins, dtype=float)), tuple(np.asarray(s_grid, dtype=float)), int(n_max),
            n_rho, n_alpha, int(s_chunk), bool(normalise))
     if key not in _KERNEL_CACHE:
-        if len(_KERNEL_CACHE) >= _KERNEL_CACHE_SIZE:
-            _KERNEL_CACHE.pop(next(iter(_KERNEL_CACHE)))
         K = _rdd_kernel_table(r_bins, s_grid, n_max, n_rho, n_alpha, s_chunk, num_nodes, normalise)
         K.flags.writeable = False
+        # oldest first, until the cache and the new table together fit in RDD_TABLE_MAX_MB
+        while _KERNEL_CACHE and (sum(v.nbytes for v in _KERNEL_CACHE.values()) + K.nbytes
+                                 > RDD_TABLE_MAX_MB * 1e6):
+            _KERNEL_CACHE.pop(next(iter(_KERNEL_CACHE)))
         _KERNEL_CACHE[key] = K
     return _KERNEL_CACHE[key]
+
+
+def rdd_table_mb(r_bins, s_grid, n_max):
+    """Memory of the full RDD kernel table ``K[n, a, b, s]`` in MB."""
+    nr = len(r_bins) - 1
+    return (int(n_max) + 1) * nr * nr * len(s_grid) * 8 / 1e6
 
 
 def _kernel_task(args):
@@ -282,6 +294,109 @@ def rdd_from_histogram(H, K, nbar):
     """``RDD_n(r1, r2) = nbar sum_s H(s) K_|n|(r1, r2, s)`` for n = -n_max..n_max."""
     pos = nbar * np.einsum("nabs,s->nab", K, np.asarray(H, dtype=float))
     return np.concatenate([pos[:0:-1], pos]).astype(complex)
+
+
+def _pair_tasks(r_bins, s_grid, block):
+    """Blocks of (bin pair a <= b, s indices within the pair's support), as in ``_rdd_kernel_table``."""
+    nr = len(r_bins) - 1
+    for ia in range(nr):
+        for ib in range(ia, nr):
+            s_lo = max(0.0, r_bins[ib] - r_bins[ia + 1], r_bins[ia] - r_bins[ib + 1])
+            idx = np.flatnonzero((s_grid >= s_lo) & (s_grid <= r_bins[ia + 1] + r_bins[ib + 1]))
+            for c in range(0, len(idx), block):
+                yield ia, ib, idx[c:c + block]
+
+
+def _stream_task(args):
+    """One block of one bin pair: its contribution to ``sum_s H(s) K_n(s)`` for every histogram row of
+    ``H`` (only the block's columns are sent), and to the normalisation sums ``sum_s h(s) K_n(s)``. The
+    kernel values themselves are not returned. Top level, for the pool."""
+    ia, ib, s_vals, H_cols, h_cols, n_max, n_rho, n_alpha, s_chunk, r_bins = args
+    xr, wr = leggauss(n_rho)
+    xa, wa = leggauss(n_alpha)
+    a_lo, a_hi, b_lo, b_hi = r_bins[ia], r_bins[ia + 1], r_bins[ib], r_bins[ib + 1]
+    K = np.empty((n_max + 1, len(s_vals)))
+    for c in range(0, len(s_vals), s_chunk):
+        K[:, c:c + s_chunk] = _kernel_pair(a_lo, a_hi, b_lo, b_hi, s_vals[c:c + s_chunk], n_max, xr, wr, xa, wa)
+    return ia, ib, K @ h_cols, H_cols @ K.T
+
+
+def _rdd_streamed(H, r_bins, s_grid, n_max, n_rho, n_alpha, s_chunk, num_nodes, normalise):
+    """``sum_s H_r(s) K_n^{ab}(s)`` for every row r of ``H`` (R, n_s), as (R, n_max + 1, nr, nr), without
+    building the table: each block of each bin pair is computed, contracted and discarded. The same
+    kernel values and the same normalisation as ``_rdd_kernel_table``. The normalisation is linear in
+    K, so it is applied to the contracted sums: with C_n = sum_s H K_n and S_n = sum_s h K_n,
+    C_0 -> C_0 A_a A_b / S_0 and C_n -> C_n - (S_n / A_a A_b) C_0 (after the C_0 rescaling), exactly as
+    ``K_0`` and ``K_n`` are changed there. Memory: one block per worker."""
+    r_bins = np.asarray(r_bins, dtype=float)
+    s_grid = np.asarray(s_grid, dtype=float)
+    nr = len(r_bins) - 1
+    R = H.shape[0]
+    h = rdd_histogram_weights(s_grid)
+    tasks = ((ia, ib, s_grid[sel], np.ascontiguousarray(H[:, sel]), h[sel], int(n_max), n_rho, n_alpha,
+              s_chunk, r_bins) for ia, ib, sel in _pair_tasks(r_bins, s_grid, 8 * s_chunk))
+    C = np.zeros((R, n_max + 1, nr, nr))
+    S = np.zeros((n_max + 1, nr, nr))
+
+    def collect(results):
+        for ia, ib, S_part, C_part in results:
+            S[:, ia, ib] += S_part
+            C[:, :, ia, ib] += C_part
+
+    if num_nodes > 1:
+        # in bounded batches: the pool reads an iterable of tasks to its end at once, and the
+        # histogram columns of every task would then sit in its queue together
+        import itertools
+        from . import worker_pool
+        with worker_pool.active_pool(num_nodes) as pool:
+            while True:
+                batch = list(itertools.islice(tasks, 16 * num_nodes))
+                if not batch:
+                    break
+                collect(pool.imap_unordered(_stream_task, batch, chunksize=2))
+    else:
+        collect(map(_stream_task, tasks))
+    iu = np.triu_indices(nr)
+    if normalise:
+        A = np.pi * np.diff(r_bins ** 2)
+        AA = np.outer(A, A)[iu]
+        Cu, Su = C[:, :, iu[0], iu[1]], S[:, iu[0], iu[1]]
+        Cu[:, 0] *= AA / Su[0]
+        Cu[:, 1:] -= (Su[1:] / AA)[None] * Cu[:, :1]
+        C[:, :, iu[0], iu[1]] = Cu
+    C[:, :, iu[1], iu[0]] = C[:, :, iu[0], iu[1]]                       # K^{ab} = K^{ba}
+    return C
+
+
+def rdd_terms(H, r_bins, s_grid, n_max, nbar, n_rho=None, n_alpha=None, s_chunk=16, num_nodes=1, normalise=True,
+              max_table_mb=None):
+    """``RDD_n(r1, r2) = nbar sum_s H(s) K_|n|(r1, r2, s)`` for n = -n_max..n_max, for one histogram
+    ``H`` (n_s,) with a scalar ``nbar``, or for several at once, ``H`` (R, n_s) with ``nbar`` (R,)
+    (the full sample and every jackknife realisation).
+
+    The kernel table ``K`` is built in full and cached (``rdd_kernel_table``) when it takes at most
+    ``max_table_mb`` (default ``RDD_TABLE_MAX_MB``). A larger one is streamed bin pair by bin pair and
+    never held in memory (``_rdd_streamed``). The two give the same values up to rounding, but the
+    streamed kernel is recomputed on every call, so pass every histogram of a measurement in one call.
+
+    Returns (2 n_max + 1, nr, nr) complex, or (R, 2 n_max + 1, nr, nr) complex for a 2D ``H``.
+    """
+    H = np.asarray(H, dtype=float)
+    single = H.ndim == 1
+    H2 = H[None] if single else H
+    nb = np.broadcast_to(np.asarray(nbar, dtype=float), (H2.shape[0],))
+    d_rho, d_alpha = kernel_quadrature(n_max)
+    n_rho = d_rho if n_rho is None else int(n_rho)
+    n_alpha = d_alpha if n_alpha is None else int(n_alpha)
+    limit = RDD_TABLE_MAX_MB if max_table_mb is None else float(max_table_mb)
+    if rdd_table_mb(r_bins, s_grid, n_max) <= limit:
+        K = rdd_kernel_table(r_bins, s_grid, n_max, n_rho, n_alpha, s_chunk, num_nodes, normalise)
+        pos = np.stack([np.einsum("nabs,s->nab", K, Hr) for Hr in H2])    # as rdd_from_histogram, row by row
+    else:
+        pos = _rdd_streamed(H2, r_bins, s_grid, int(n_max), n_rho, n_alpha, int(s_chunk), num_nodes, normalise)
+    pos = nb[:, None, None, None] * pos
+    out = np.concatenate([pos[:, :0:-1], pos], axis=1).astype(complex)
+    return out[0] if single else out
 
 
 # ------------------------------------------------------------------ multipoles -> theta

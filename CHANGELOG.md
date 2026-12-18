@@ -23,6 +23,9 @@ public API mean a major version bump.
   - **Random terms.** All are analytic, so no random catalogue is needed. The random-vertex term $RDD$ of
     $\zeta$ depends on the data's clustering and is computed from the data's pair sum with a tabulated
     annulus-overlap kernel.
+  - **Memory.** The kernel table of $RDD$ grows steeply with the number of separation bins: 41 MB for 10 bins
+    and 7.5 GB for 40, at $n_\mathrm{max}=20$. Up to 500 MB it is built in full and kept for later calls. Above
+    that, the kernel is computed one bin pair at a time and folded straight into $RDD$, so memory stays small.
   - **Jackknife.** `num_jk` gives a union-deletion jackknife with standard deviations, the covariance of the
     modes $|n| \le$ `n_cov`, and every realisation with all its terms. It has **no edge correction**, so the
     mean of the realisations is biased; use the full-sample value as the estimate.

@@ -108,13 +108,21 @@ class Measure3PCFBox(MeasureIABase, ReadData):
 		dsep = (self.r_bins[1:] - self.r_bins[:-1]) / 2.0
 		return self.r_bins[:-1] + abs(dsep)  # middle of bins, as for the other statistics
 
-	def _reduce_3pcf(self, grids, R, sums=None):
+	def _rdd_3pcf(self, H, nbar):
+		"""The analytic random-vertex term RDD of ggg for one pair histogram ``H`` (n_s,) or for several at
+		once, (R, n_s) with ``nbar`` (R,): the full sample and every jackknife realisation in one call, so a
+		kernel too large to keep in memory is streamed once (``threept_analytic.rdd_terms``)."""
+		return threept_analytic.rdd_terms(H, self.r_bins, threept_analytic.rdd_s_grid(self.r_bins),
+										  int(self._opts_3pcf["n_max"]), nbar, num_nodes=getattr(self, "num_nodes", 1))
+
+	def _reduce_3pcf(self, grids, R, sums=None, RDD=None):
 		"""Every output group of the corr_type, as {group: {dataset suffix: array}}; the suffix '' is the
 		statistic itself. Raw sums are written so the estimator can be recombined; the gg+ ones are divided by
 		the responsivity 2R, like the 2-point S+D.
 
 		``grids`` needs the fields SDD, SD, DDD, DD, RDD_H and n (a TripletGrids or a realisation of one);
-		``sums`` = (W_D, W_S, volume) of a jackknife realisation (default: the full box)."""
+		``sums`` = (W_D, W_S, volume) of a jackknife realisation (default: the full box). ``RDD``, if given, is
+		the precomputed random-vertex term of these grids (otherwise it is computed from ``grids.RDD_H``)."""
 		opts = self._opts_3pcf
 		corr_type, num_bins_theta = opts["corr_type"], opts["num_bins_theta"]
 		ns = grids.n
@@ -132,9 +140,8 @@ class Measure3PCFBox(MeasureIABase, ReadData):
 				products[group] = {"": stat, "_SDD": SDD, "_SRD": SRD, "_SDR": SDR, "_RRR": RRR, "_SD": SD,
 								   "_n": ns, "_r": r}
 			elif group == "3pcf/ggg":
-				K = threept_analytic.rdd_kernel_table(self.r_bins, threept_analytic.rdd_s_grid(self.r_bins),
-													  int(opts["n_max"]), num_nodes=getattr(self, "num_nodes", 1))
-				RDD = threept_analytic.rdd_from_histogram(grids.RDD_H, K, nbar)
+				if RDD is None:
+					RDD = self._rdd_3pcf(grids.RDD_H, nbar)
 				DDR, DRD, Q = threept_analytic.random_terms_ggg(grids.DD, self.r_bins, pi_max, nbar, W_D)
 				stat = threept_analytic.estimator_ggg(grids.DDD, RDD, DDR, DRD, Q, ns)
 				products[group] = {"": stat, "_DDD": grids.DDD, "_RDD": RDD, "_DDR": DDR, "_DRD": DRD,
@@ -162,11 +169,18 @@ class Measure3PCFBox(MeasureIABase, ReadData):
 		covariance of the modes |n| <= n_cov (``_combine_3pcf``)."""
 		R_full, R_jk = R
 		num_box = self._num_box_3pcf
-		full = self._reduce_3pcf(grids, R_full)
 		V_jk = self.boxsize ** 3 * (num_box - 1) / num_box
+		RDD_all = [None] * (num_box + 1)
+		if grids.RDD_H is not None:
+			# RDD of the full sample and of every realisation in one call (one pass of a streamed kernel)
+			H_all = np.concatenate([grids.RDD_H[None], grids.RDD_H[None] - grids.RDD_H_jk])
+			nbar_all = np.concatenate([[self.sum_w_position / self.boxsize ** 3],
+									   np.asarray(self.sum_w_position_jk[:num_box], dtype=float) / V_jk])
+			RDD_all = list(self._rdd_3pcf(H_all, nbar_all))
+		full = self._reduce_3pcf(grids, R_full, RDD=RDD_all[0])
 		realisations = [
 			self._reduce_3pcf(self._realisation_3pcf(grids, k), R_jk[k],
-							  (self.sum_w_position_jk[k], self.sum_w_shape_jk[k], V_jk))
+							  (self.sum_w_position_jk[k], self.sum_w_shape_jk[k], V_jk), RDD=RDD_all[k + 1])
 			for k in range(num_box)]
 		combined = self._combine_3pcf(realisations, grids.n)
 		if (self.output_file_name is not None) and not return_output:

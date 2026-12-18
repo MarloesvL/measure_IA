@@ -374,6 +374,12 @@ $|\Delta z| < 2\Pi_\mathrm{max}$.
 - **Rescaling.** The table is rescaled so that the exact identities $\int K_0\,\mathrm{d}^2s = A_a A_b$ and
   $\int K_{n\neq0}\,\mathrm{d}^2s = 0$ hold. Here $A_a$ is the area of annulus $a$.
 - **The pair sum** is accumulated on the same grid with cloud-in-cell weights.
+- **Memory.** The table holds $(n_\mathrm{max}+1)\,n_r^2$ values per grid point, and the grid itself grows
+  with $n_r^2$, because it holds every kink. So 10 bins take 41 MB at $n_\mathrm{max}=20$, 20 bins 0.5 GB and
+  40 bins 7.5 GB. A table up to 500 MB (`threept_analytic.RDD_TABLE_MAX_MB`) is built in full and kept in
+  memory for later calls. A larger one is never built: the kernel is computed one bin pair at a time and
+  folded straight into $RDD$, for the full sample and every jackknife realisation together. Both routes give
+  the same values to rounding.
 - **Accuracy.** Against explicit random vertices, $RDD$ agrees to $\le 8\times10^{-4}$ of its amplitude (see
   [Validation](validation.md)).
 

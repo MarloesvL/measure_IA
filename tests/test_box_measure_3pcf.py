@@ -709,6 +709,61 @@ def test_rdd_grid_converged_for_thin_and_wide_bins():
 	assert err[True] < 0.3 * err[False]
 
 
+@pytest.mark.parametrize("normalise", [True, False])
+@pytest.mark.parametrize("num_nodes", [1, 2])
+def test_streamed_rdd_equals_table(normalise, num_nodes):
+	"""Above RDD_TABLE_MAX_MB the kernel is streamed pair by pair instead of tabulated: the same RDD,
+	normalisation included, for one histogram and for several at once (full sample + realisations)."""
+	rng = np.random.default_rng(SEED + 31)
+	rb = np.array([0.1, 0.15, 1.0, 10.0, 14.0])                     # thin next to wide: many kinks
+	grid = ta.rdd_s_grid(rb)
+	H = rng.uniform(0, 1, (5, len(grid))) * grid ** 2                # five arbitrary histograms
+	nbar = rng.uniform(0.5, 1.5, 5)
+	kw = dict(normalise=normalise, num_nodes=num_nodes)
+	table = ta.rdd_terms(H, rb, grid, 4, nbar, max_table_mb=np.inf, **kw)
+	streamed = ta.rdd_terms(H, rb, grid, 4, nbar, max_table_mb=0.0, **kw)
+	assert table.shape == streamed.shape == (5, 9, 4, 4)
+	np.testing.assert_allclose(streamed, table, rtol=0, atol=1e-12 * np.abs(table).max())
+	one = ta.rdd_terms(H[2], rb, grid, 4, nbar[2], max_table_mb=0.0, **kw)
+	np.testing.assert_allclose(one, streamed[2], rtol=0, atol=1e-12 * np.abs(table).max())
+	# the table path is the previous rdd_from_histogram, unchanged
+	np.testing.assert_array_equal(table[2], ta.rdd_from_histogram(
+		H[2], ta.rdd_kernel_table(rb, grid, 4, normalise=normalise), nbar[2]))
+
+
+def test_kernel_cache_is_bounded(monkeypatch):
+	"""The in-memory tables together stay within RDD_TABLE_MAX_MB: the oldest are dropped first."""
+	rb = np.geomspace(0.5, 8.0, 4)
+	grid = ta.rdd_s_grid(rb)
+	monkeypatch.setattr(ta, "_KERNEL_CACHE", {})
+	monkeypatch.setattr(ta, "RDD_TABLE_MAX_MB", 2.5 * ta.rdd_table_mb(rb, grid, 3))
+	first = ta.rdd_kernel_table(rb, grid, 3)
+	ta.rdd_kernel_table(rb, grid, 3, normalise=False)
+	assert len(ta._KERNEL_CACHE) == 2
+	ta.rdd_kernel_table(rb, grid, 3, n_rho=30)                       # a third would exceed the limit
+	assert len(ta._KERNEL_CACHE) == 2
+	assert not any(v is first for v in ta._KERNEL_CACHE.values())
+	assert sum(v.nbytes for v in ta._KERNEL_CACHE.values()) <= ta.RDD_TABLE_MAX_MB * 1e6
+
+
+@pytest.mark.parametrize("num_nodes", [1, 2])
+def test_measure_3pcf_streamed_kernel_equals_table(num_nodes, tmp_path, monkeypatch):
+	"""measure_3pcf with the kernel streamed (as for many bins or a large n_max) writes the same ggg,
+	full sample and every jackknife realisation, as with the tabulated kernel; also on the
+	multiprocessing backend, where the streamed kernel runs on the measurement's pool."""
+	rng = np.random.default_rng(SEED + 32)
+	cat = _catalogue(rng, 400)
+	table = _measure(cat, tmp_path / "t.hdf5", "ggg", n_max=2, num_jk=8)
+	monkeypatch.setattr(ta, "RDD_TABLE_MAX_MB", 0.0)
+	monkeypatch.setattr(ta, "_KERNEL_CACHE", {})
+	streamed = _measure(cat, tmp_path / "s.hdf5", "ggg", n_max=2, num_jk=8, num_nodes=num_nodes)
+	assert ta._KERNEL_CACHE == {}                                    # nothing tabulated
+	assert table.keys() == streamed.keys()
+	for k in table:
+		scale = max(np.abs(table[k]).max(), 1e-300)
+		np.testing.assert_allclose(streamed[k], table[k], rtol=0, atol=1e-11 * scale, err_msg=k)
+
+
 # ---------------------------------------------------------------------------
 # 9. Planted triangles: a known answer end to end (M4; validation/run_3pcf_toys.py at full size)
 # ---------------------------------------------------------------------------
