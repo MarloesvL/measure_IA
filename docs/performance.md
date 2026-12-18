@@ -102,6 +102,43 @@ time because the per-galaxy overhead is common to both. None of those extra pair
 estimator integrates over $|\pi| \le \pi_\mathrm{max}$, so they carry signal. But if you do not need a large
 $\pi_\mathrm{max}$, lowering it is one of the cheapest speed-ups available.
 
+## Three-point correlations
+
+These timings come from the 3PCF validation script, `validation/run_3pcf_treecorr.py` (stages `timing` and
+`fullcost`), not from the benchmark harness. They are single runs on an otherwise idle 12-core laptop,
+against TreeCorr 5.1.4. Its macOS wheel has no OpenMP, so TreeCorr runs on one thread. The setup is
+$L = 205\,h^{-1}$Mpc, 10 separation bins from 0.1 to $20\,h^{-1}$Mpc, $\Pi_\mathrm{max} = 20$ and
+$n_\mathrm{max} = 20$, unless stated otherwise.
+
+**Raw triplet counting, one core each.** TreeCorr is 2–7× faster per core: at $\bar n = 10^{-2}$ (86,000
+galaxies) it takes 5 s per statistic against MeasureIA's 19 s. MeasureIA's counting runs in parallel over
+vertices, so with `num_nodes` = 10 it overtakes single-threaded TreeCorr. TreeCorr with OpenMP was not tested.
+
+**The full estimator.** Here the difference is the random terms. MeasureIA computes them analytically.
+TreeCorr needs explicit random catalogues, so its estimator has random points as vertices: $\tilde D\tilde
+D\tilde D$ and $RRR$ count $(1 + f)^2$ and $f^2$ times as many triplets, for randoms $f$ times the data.
+Measured at $L = 205$ and scaled by volume to a $400\,h^{-1}$Mpc box, on one core:
+
+| $\bar n$ [$h^3$Mpc$^{-3}$] | $N$ | MeasureIA, $gg+$ and $ggg$ | TreeCorr, 10× randoms, $gg+$ | TreeCorr, 10× randoms, both |
+|---|---:|---:|---:|---:|
+| $3\times10^{-3}$ | 190,000 | ~1 min | ~5 min | ~11 min |
+| $10^{-2}$ | 640,000 | ~6.5 min | ~50 min | ~1.8 h |
+
+How to read the table:
+- **Randoms.** With 3× randoms TreeCorr is 6–7× faster than with 10×, but its random terms are noisier.
+  MeasureIA's are exact expectations, so they add no noise.
+- **TreeCorr settings.** The TreeCorr times are at `bin_slop=0`. Its default approximate binning is
+  15–25% faster.
+- **The kernel table.** MeasureIA's times include building the kernel table of the $RDD$ term, about 30 s
+  once per session.
+
+**What drives the cost:**
+- **Size.** At fixed density, the cost grows in proportion to the volume (or $N$).
+- **$n_\mathrm{max}$.** Going from 20 to 100 makes the triplet pass 2.6× slower. It also makes the kernel
+  table cost about 7 min on one core instead of 30 s; with `num_nodes > 1` the table is built in parallel.
+- **$\Pi_\mathrm{max}$.** Raising it from 20 to 50 makes the triplet pass about 4× slower. The $RDD$ pair
+  sum of $ggg$ grows faster still, because its neighbour search covers a cube rather than a cylinder.
+
 ## Running the benchmarks yourself
 
 The benchmark harness lives in `benchmarks/` in the repository rather than in the installed package, so it is

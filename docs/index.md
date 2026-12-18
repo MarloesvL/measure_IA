@@ -37,6 +37,9 @@ supporting classes.
 
 Recently completed:
 
+- Projected three-point correlations in periodic boxes (`measure_3pcf`): the position–position–shape
+  $\Gamma_{gg+}$ and $\zeta_{ggg}$ as multipoles in the opening angle, with analytic random terms (no random
+  catalogue) and a jackknife, validated against TreeCorr and Orpheus
 - 3D alignment in periodic boxes (`measure_xi_3d`): the pair means $ED(r)$, $EE(r)$ and the correlation
   functions $\xi_{gg}(r)$, $\xi_{ED}(r)$, $\xi_{EE}(r)$ of 3D major axes, with an edge-corrected jackknife,
   validated against halotools

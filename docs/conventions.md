@@ -127,6 +127,37 @@ $e_+ > 0$ means the major axis of the shape points *along* the separation vector
 alignment therefore produces $w_{g+} > 0$. Note that this is the opposite sign to the weak-lensing tangential
 shear: $e_+ = -\gamma_t$.
 
+## Three-point correlations
+
+`measure_3pcf` (see [Estimator definitions](estimator_definitions.md#projected-three-point-correlations-box))
+projects the vertex shape on the bisector of the triangle's two legs: the ×-projection of Porth et al. (2024).
+Each triangle carries $\epsilon\,e^{-2i\zeta} = e_+ - i\,e_\times$, so:
+
+- $\mathrm{Re}\,\Gamma$ is the $+$ component. Like $w_{g+}$, it is positive for radial alignment.
+- $\mathrm{Im}\,\Gamma$ is **minus** the $\times$ component, so its sign is opposite to that of $w_{g\times}$.
+  This is the sign of TreeCorr's multipoles, kept so that the raw sums match TreeCorr's directly.
+- The opening angle $\theta = \varphi_2 - \varphi_1$ runs counter-clockwise from the first leg to the second.
+
+Other codes and papers use the same projection with different signs and normalisations:
+
+| | relation to MeasureIA's $\Gamma_n$ / $SDD_n$ | notes |
+|---|---|---|
+| TreeCorr ≥ 5.1.4, `GNNCorrelation` with `bin_type='LogMultipole'` | raw multipoles **identical**, given `g1 + i g2` $= \epsilon$ and no $2\mathcal{R}$ | `toSAS()` returns something else; see the first point below |
+| Orpheus 0.7.1 (Porth et al. 2024) | raw multipoles $= -1\times$ ours | tangential positive |
+| Vedder et al. (2026), $\Gamma^{ggI}$ | $\Gamma^{ggI} = -1\times$ ours, with `ellipticity='ellipticity'` and `responsivity=False` | tangential positive; $\epsilon = (1-q)/(1+q)$; no $2\mathcal{R}$; same estimator $S\tilde D\tilde D/RRR$ and the same $\Pi$ cut per leg |
+
+When comparing with any of these:
+- **TreeCorr's `toSAS()`** reads the series at bin centres over $[0, \pi]$, divides by the triplet weight in
+  each bin, and changes the projection. MeasureIA's `num_bins_theta` output is instead the average of the
+  series over each bin, on $[0, 2\pi)$. The two agree only with about $2n_\mathrm{max}$ bins over $2\pi$; see
+  [Angle bins](estimator_definitions.md#angle-bins).
+- **V26 angle bins.** V26 use 200 angle bins with $n_\mathrm{max} = 100$ (stated for their aperture-mass
+  analysis). That is the regime where bin centres and bin averages agree.
+- **The centroid projection** (Schneider & Lombardi 2003) is what V26 use for their shape–shape–shape auto
+  correlation, $III$. MeasureIA does not measure that statistic, so it does not offer that projection. For
+  $\Gamma^{ggI}$ V26 use the ×-projection, the same as MeasureIA.
+- **Units.** V26 work in Mpc; MeasureIA uses whatever units the positions are in.
+
 ## Shape input: box vs lightcone
 
 The two entry points differ in *how* the shapes are supplied, but both end up as $(e_+, e_\times)$ through the
@@ -205,8 +236,8 @@ vector in the internal (east, north) sky frame. As in the box case, the output $
 ## Ellipticity definitions
 
 The shape magnitude $\epsilon$ is derived from the axis ratio $q$, so this choice applies to the **box** only;
-it is selected with the `ellipticity` argument of `MeasureIABox.measure_xi_w` and
-`MeasureIABox.measure_xi_multipoles`. The lightcone takes `e1`/`e2` directly and has no such argument. The two
+it is selected with the `ellipticity` argument of `MeasureIABox.measure_xi_w`,
+`MeasureIABox.measure_xi_multipoles` and `MeasureIABox.measure_3pcf`. The lightcone takes `e1`/`e2` directly and has no such argument. The two
 definitions are:
 
 - `'distortion'` (default): $\epsilon = \dfrac{1 - q^2}{1 + q^2}$
@@ -223,7 +254,8 @@ so that $S_+D = \sum w_i w_j\, e_+(j|i)/(2\mathcal{R})$ (see [Estimator definiti
 The correction is controlled by the `responsivity` argument: it defaults to `True` for the box (raw shapes) and
 `False` for the lightcone (where `e1`/`e2` are assumed to be already-calibrated shears). When switched off,
 $\mathcal{R} = 0.5$ so that $2\mathcal{R} = 1$ and no calibration is applied. Only the $g+$ correlations are
-affected; the clustering ($gg$) signal is unchanged.
+affected; the clustering ($gg$) signal is unchanged. The three-point $gg+$ has one shape per triangle, so it is
+divided by $2\mathcal{R}$ once, like $w_{g+}$; $ggg$ is unchanged.
 
 ### Shape-shape: one factor per sample
 

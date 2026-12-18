@@ -11,6 +11,9 @@ synonym for $g+$ and $gg$ together, which is what it has always meant.
 The alignment of full **3D** shapes in a periodic box, in bins of the 3D separation, is measured by a separate
 method, `measure_xi_3d`; see [3D alignment](#3d-alignment-box).
 
+Projected **three-point** correlations in a periodic box ($gg+$ and $ggg$) are measured by
+`measure_3pcf`; see [Projected three-point correlations](#projected-three-point-correlations-box).
+
 ## Projected correlation functions
 
 First of all, we define $w_\mathrm{gg}$ and $w_{\mathrm{g}+}$ as follows:
@@ -239,6 +242,186 @@ carry no ellipticity amplitude and no responsivity, unlike the projected $\xi_{g
 
 `'++'`, `'EE'` and `'all'` need 3D axes on the density sample as well (`Axis_Direction_density_sample`).
 
+## Projected three-point correlations (box)
+
+`MeasureIABox.measure_3pcf` measures projected three-point correlation functions (3PCFs) in a periodic box, as
+multipoles in the opening angle of the triangle. It uses the analytic random terms of a uniform box, so no
+random catalogue is needed.
+
+### Triangles
+
+Each triangle has a **vertex** galaxy $i$ and two **leg** galaxies $j$ and $k$ from the position sample. The
+projected separation of leg $j$ from the vertex falls in bin $r_1$, and that of leg $k$ in bin $r_2$. Each leg
+lies within $|\Pi| < \Pi_\mathrm{max}$ of the vertex along the line of sight; the separation between $j$ and
+$k$ is not constrained. The bins are the object's own: the `separation_limits`, `num_bins_r` and `binning` of
+the constructor, and `pi_max`. `num_bins_pi` is not used.
+
+$\varphi_j$ is the position angle of the projected vector from the vertex to $j$, measured counter-clockwise
+in the plane of the other two axes, taken in increasing order (for `LOS` = 2, from $x$ towards $y$). The opening angle is $\theta = \varphi_k - \varphi_j$. The case
+$j = k$ is excluded.
+
+`corr_type` selects the statistics:
+
+| `corr_type` | vertex | legs | measures |
+|---|---|---|---|
+| `'gg+'` | shape sample | position sample | $\Gamma(r_1, r_2, \theta)$, position–position–shape (V26's $ggI$) |
+| `'ggg'` | position sample | position sample | $\zeta(r_1, r_2, \theta)$, positions only |
+| `'both'` | | | both |
+
+### The shape projection
+
+There is no single separation vector in a triangle, so the vertex shape has to be projected on some chosen
+direction. MeasureIA uses the **×-projection** of
+[Porth et al. (2024)](https://arxiv.org/abs/2309.08601), as V26 does for $ggI$: the shape is projected on
+the bisector of its two legs,
+
+\begin{align}
+\zeta_{jk} = \tfrac{1}{2}(\varphi_j + \varphi_k)\,.
+\end{align}
+
+With $\epsilon_i = e_i\,e^{2i\beta_i}$, where $e_i$ is the [ellipticity](conventions.md#ellipticity-definitions)
+and $\beta_i$ the position angle of the projected major axis, each triangle carries
+
+\begin{align}
+\epsilon_i\,e^{-2i\zeta_{jk}} = e_+ - i\,e_\times\,,
+\end{align}
+
+with $e_+ = e\cos 2(\zeta_{jk} - \beta)$ and $e_\times = e\sin 2(\zeta_{jk}-\beta)$. These are the package's
+2-point components: $e_+ > 0$ for a major axis along the bisector (radial alignment). The phase
+$e^{-2i\zeta}$ is the same as TreeCorr's; see [Conventions](conventions.md#three-point-correlations) for how
+this compares with V26, Porth et al. and Orpheus.
+
+### Multipole expansion
+
+The raw sums are expanded in $\theta$:
+
+\begin{align}
+SDD_n(r_1, r_2) &= \sum_i \sum_{j \in r_1} \sum_{k \in r_2,\,k\neq j}
+w_i\,\frac{\epsilon_i}{2\mathcal{R}}\,w_j w_k\;e^{-i(\varphi_j + \varphi_k)}\,e^{-in\theta_{jk}}\,, \\\\
+DDD_n(r_1, r_2) &= \sum_i \sum_{j \in r_1} \sum_{k \in r_2,\,k\neq j} w_i w_j w_k\;e^{-in\theta_{jk}}\,,
+\end{align}
+
+for $n = -n_\mathrm{max} \dots n_\mathrm{max}$, so that the triplet sum per unit $\theta$ is
+$\tfrac{1}{2\pi}\sum_n X_n e^{in\theta}$. $2\mathcal{R}$ is the [responsivity](conventions.md#responsivity).
+
+The double sum over legs factorises. With the leg sums $W_m(i, r) = \sum_{j \in r} w_j e^{im\varphi_j}$,
+$SDD_n = \sum_i w_i (\epsilon_i/2\mathcal{R})\, W_{n-1}(i, r_1)\, W_{-n-1}(i, r_2)$, minus the $j = k$ term on the diagonal
+$r_1 = r_2$. The cost therefore grows with the number of vertex–leg *pairs*, not triplets.
+
+### Estimators
+
+Following V26 (their Eq. 16), each position field enters as $\tilde D = D - R$, the data minus a uniform random
+sample of the same total weight, and the triplet sum is divided by the random triplets $RRR$:
+
+\begin{align}
+\Gamma_n &= \frac{S\tilde D\tilde D_n}{RRR_0} = \frac{SDD_n - SRD_n - SDR_n + SRR_n}{RRR_0}\,, \\\\
+\zeta_n &= \frac{\tilde D\tilde D\tilde D_n}{RRR_0}\,.
+\end{align}
+
+Subtracting the random terms removes the disconnected parts, which come from multiplying the mean density by
+a 2-point correlation. The result is the connected 3PCF. For $\Gamma$ it is connected in the density-weighted
+shape field $(1+\delta)\,\epsilon$, which is the standard IA convention. Subtracting at the level of the
+estimator, rather than modelling the disconnected part, follows
+[Philcox, Hou & Slepian (2021)](https://arxiv.org/abs/2108.01670) (§III.1); they give the reason that a model
+"requires an accurate model of the two-point function across a large range of scales".
+
+**Random legs.** In a uniform periodic box a random leg averages $e^{im\varphi}$ over the annulus, so
+$W^R_m(i, r) = \bar n\, V_\mathrm{cyl}(r)\,\delta_{m0}$. Here $V_\mathrm{cyl}(r) = \pi(r_\mathrm{hi}^2 -
+r_\mathrm{lo}^2)\cdot 2\Pi_\mathrm{max}$ and $\bar n = W_D/V$, with $W_D$ the summed position weight and $V$
+the box volume. Every term with a random leg is therefore analytic and sits at a single $n$:
+
+| term | non-zero at | value |
+|---|---|---|
+| $SRD$ (random first leg) | $n = +1$ | $\bar n\,V_\mathrm{cyl}(r_1)\;SD(r_2)$ |
+| $SDR$ (random second leg) | $n = -1$ | $\bar n\,V_\mathrm{cyl}(r_2)\;SD(r_1)$ |
+| $SRR$ | — | $0$ |
+| $RRR$ | $n = 0$ | $W_S\,\bar n^2\,V_\mathrm{cyl}(r_1)V_\mathrm{cyl}(r_2)$ |
+
+$SD(r) = \sum_i w_i (\epsilon_i/2\mathcal{R}) \sum_{k \in r} w_k e^{-2i\varphi_k}$ is a 2-point sum: the
+numerator of $w_{g+}$, $S_+D - i\,S_\times D$, over the whole slab $|\Pi| < \Pi_\mathrm{max}$. $W_S$ is the
+summed shape weight. Because $RRR$ has only $n = 0$, dividing by it never mixes multipoles. In the box,
+Porth et al.'s mode-coupling matrix, and the edge-correction matrix of Philcox et al. (their Eqs. 13–15), are
+the identity.
+
+For $\zeta$, the terms with random legs are, likewise,
+$DDR = \bar n\,V_\mathrm{cyl}(r_2)\,DD(r_1)$ and $DRD = \bar n\,V_\mathrm{cyl}(r_1)\,DD(r_2)$, both at
+$n = 0$. $DD(r)$ is the weighted pair count around the vertices within the slab. A random vertex sees a
+uniform density on average, so $RDR = RRD = DRR = RRR \equiv Q = W_D\,\bar n^2 V_\mathrm{cyl}(r_1)
+V_\mathrm{cyl}(r_2)$. Together:
+
+\begin{align}
+\zeta_n = \frac{DDD_n - RDD_n - \delta_{n0}\,(DDR + DRD - 2Q)}{Q}\,.
+\end{align}
+
+**The random-vertex term $RDD$** is the only term that depends on the clustering of the data, and it is not
+small: in clustered data it is up to a few times its Poisson value at small separations, and it has $n\neq0$
+parts. It is computed analytically as well. The integral over the random vertex position factorises into a
+line-of-sight overlap $(2\Pi_\mathrm{max} - |\Delta z_{jk}|)_+$ and a projected kernel that depends only on the
+separation $s$ of the pair $jk$:
+
+\begin{align}
+RDD_n(r_1, r_2) &= \bar n \sum_{j\neq k} w_j w_k\, K_n^{r_1 r_2}(s_{jk})\,\big(2\Pi_\mathrm{max} -
+|\Delta z_{jk}|\big)_+\,, \\\\
+K_n^{ab}(s) &= \int \mathrm{d}^2u\; \mathbb{1}\big[|\mathbf u| \in a\big]\,
+\mathbb{1}\big[|\mathbf u + \mathbf s| \in b\big]\; e^{\,in\,[\arg \mathbf u - \arg(\mathbf u + \mathbf s)]}\,.
+\end{align}
+
+So $RDD$ is a pair sum: no random catalogue, at the cost of a 2-point count out to $s < 2r_\mathrm{max}$ and
+$|\Delta z| < 2\Pi_\mathrm{max}$.
+- **The kernel table.** $K_n$ is tabulated once per binning and $n_\mathrm{max}$, by Gauss–Legendre
+  quadrature, on an $s$ grid that contains every kink of the kernel ($s = |x \pm y|$ for all bin edges $x$ and
+  $y$).
+- **Rescaling.** The table is rescaled so that the exact identities $\int K_0\,\mathrm{d}^2s = A_a A_b$ and
+  $\int K_{n\neq0}\,\mathrm{d}^2s = 0$ hold. Here $A_a$ is the area of annulus $a$.
+- **The pair sum** is accumulated on the same grid with cloud-in-cell weights.
+- **Accuracy.** Against explicit random vertices, $RDD$ agrees to $\le 8\times10^{-4}$ of its amplitude (see
+  [Validation](validation.md)).
+
+### Angle bins
+
+With `num_bins_theta`, the statistic is also written on equal $\theta$ bins over $[0, 2\pi)$. Each value is
+the **average of the truncated series over the bin**:
+
+\begin{align}
+X_b(r_1, r_2) = \sum_{n=-n_\mathrm{max}}^{n_\mathrm{max}} X_n\,\big\langle e^{in\theta}\big\rangle_b
+= \sum_n X_n\, e^{in\theta_b}\,\mathrm{sinc}\big(n\Delta\theta/2\big)\,,
+\end{align}
+
+with $\theta_b$ the bin centre and $\Delta\theta$ the bin width. As $n_\mathrm{max}$ grows, it converges to
+the ratio of the triplet sums binned directly in $\theta$; the test suite checks this against brute-force
+triplets.
+
+How this compares with other options:
+- **It is not the series evaluated at the bin centre.** That is what TreeCorr's `toSAS()` returns, over
+  $[0, \pi]$ only. A truncated series read at a point rings, with a kernel about $2\pi/(2n_\mathrm{max}+1)$
+  wide. The bin average damps that ringing by the sinc factor.
+- **When they agree.** The two agree when there are about $2n_\mathrm{max}$ bins over $2\pi$, which is
+  TreeCorr's default. With fewer, wider bins the bin centre is off: for $ggg$ with 8 bins and
+  $n_\mathrm{max}=20$, by 2σ of the Poisson error per bin, against 0.1σ for the bin average.
+- **Choosing $n_\mathrm{max}$.** Use $n_\mathrm{max}$ well above `num_bins_theta`. Features narrower than
+  about $2\pi/n_\mathrm{max}$, such as the collapsed triangles at $\theta\approx0$ on the diagonal
+  $r_1 = r_2$, need a larger $n_\mathrm{max}$.
+
+### Symmetries and null tests
+
+A reflection of the plane maps $\theta\to-\theta$ and $\epsilon\to\epsilon^*$, and every raw multipole to its
+complex conjugate. For a parity-invariant field the expected $\Gamma_n$ and $\zeta_n$ are therefore **real**.
+Their imaginary parts are a parity-odd null test. $\zeta(\theta)$ is real, so in addition
+$\zeta_{-n} = \zeta_n^*$ exactly.
+
+$\Gamma(\theta)$ itself is complex. Its real part is the $+$ component. Its imaginary part is **minus** the
+$\times$ component, and is odd in $\theta$.
+
+### Limits
+
+- **Box only, with projected shapes.** `'gg+'` needs $(M, 2)$ axes. Every statistic needs `'LOS'`.
+- **The smallest bin edge must be $> 0$.** A leg at $r_p = 0$ has no position angle.
+- **Box size.** `'gg+'` needs $r_\mathrm{max}, \Pi_\mathrm{max} \le L/2$. `'ggg'` needs
+  $r_\mathrm{max}, \Pi_\mathrm{max} \le L/4$, because $RDD$ pairs galaxies up to $2r_\mathrm{max}$ apart in
+  projection and $2\Pi_\mathrm{max}$ along the line of sight, and each pair must have only one periodic image.
+- **Very small bins.** Where a bin holds only a handful of expected random triplets, the statistic carries
+  little information. The analytic terms remain correct there, but its errors are far from Gaussian.
+
 ## Multipoles
 
 For the multipole moment expansion, first introduced in [(Singh et al. 2024)](https://arxiv.org/abs/2307.02545), the
@@ -398,6 +581,38 @@ and per realisation with an explicit random catalogue counted through MeasureIA 
 noise. $\xi_{EE}$ has no random term, so for it the correction is the exact $RR_k$ alone. `jk_edge_correction=False`
 uses the uncorrected $DD_k/RR_k - 1$, $S_{ED}D_k/RR_k$ and $S_{EE}S_k/RR_k$, with $RR_k$ the shell count in the
 volume $V - V_k$.
+
+### Three-point correlations
+
+`measure_3pcf(num_jk=...)` uses the same delete-one sub-boxes:
+- **Union deletion.** Realisation $k$ removes every triangle with any of its three members in sub-box $k$.
+- **Its own random terms.** Each realisation uses the [analytic random terms](#projected-three-point-correlations-box)
+  of the volume $V(1 - 1/N_\mathrm{jk})$ that remains, with its own weight sums $W_D$ and $W_S$ and its own
+  responsivity.
+- **No edge correction.** The random terms treat what remains as a uniform volume and ignore the hole that
+  the deleted sub-box leaves.
+
+!!! warning "Use the full-sample measurement as the estimate"
+    Without an edge correction, each realisation is biased near the hole, and the bias does not average away
+    over the realisations.
+    - **The mean is biased.** The mean of the realisations, `_mean_[num_jk]`, is offset from the full-sample
+      value. In the largest $ggg$ bins at $n = 0$ the offset is $32$, $9.5$ and $4.2\,\sigma_\mathrm{jk}$ at
+      $N_\mathrm{jk} = 8$, $27$ and $64$; for $gg+$ it is at most $3.1$, $1.4$ and $1.2\,\sigma_\mathrm{jk}$.
+    - **The spread is right on average.** Against explicit random catalogues the jackknife standard
+      deviation has a median ratio of 0.96–0.99. Per entry it scatters by about $\pm20\%$, somewhat more
+      than the randoms' own noise.
+
+    So use the full-sample statistic (the dataset `[dataset_name]`) as the estimate, and `_jackknife_` and
+    `_jackknife_cov_` for its errors. Keep $r_\mathrm{max}$ small compared with the sub-box size, since the
+    bias grows with the fraction of triangles that touch a sub-box boundary. An edge-corrected 3PCF jackknife
+    is not implemented.
+
+The covariance of all $(2n_\mathrm{max}+1)\,n_r^2$ complex entries is usually too large to store, so only the
+modes $|n| \le$ `n_cov` (default 2) get one. It is the covariance of the real vector
+$[\mathrm{Re}\,X, \mathrm{Im}\,X]$ of those modes, with the usual $(N_\mathrm{jk}-1)/N_\mathrm{jk}$ factor.
+Every realisation is written with all its terms, so any other covariance can be built from them. The standard
+deviation `_jackknife_[num_jk]` is complex: its real part is the standard deviation of the real parts, and its
+imaginary part that of the imaginary parts.
 
 ### How many patches?
 

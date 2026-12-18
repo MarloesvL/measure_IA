@@ -10,6 +10,38 @@ public API mean a major version bump.
 
 ### Added
 
+- **Projected three-point correlations in periodic boxes: `MeasureIABox.measure_3pcf`.** Measures the
+  position–position–shape $\Gamma_{gg+}$ (a shape at the vertex of each triangle, two positions on its legs; Vedder
+  et al. 2026's $ggI$) and the position-only $\zeta_{ggg}$ (`corr_type` `'gg+'`, `'ggg'` or `'both'`).
+  - **Geometry.** Both legs use the object's separation bins, with a $|\Pi| < \Pi_\mathrm{max}$ cut per leg.
+  - **Output.** The statistics are multipoles $n = -n_\mathrm{max}\dots n_\mathrm{max}$ in the opening angle
+    (`n_max`, default 20). With `num_bins_theta` they are also averaged over equal angle bins.
+  - **Shape projection.** The vertex shape is projected on the bisector of the two legs (the ×-projection of
+    Porth et al. 2024), with $\mathrm{Re}\,\Gamma > 0$ for radial alignment.
+  - **Estimators.** $\Gamma_n = S\tilde D\tilde D_n/RRR_0$ and $\zeta_n = \tilde D\tilde D\tilde D_n/RRR_0$,
+    with $\tilde D = D - R$, so both are the connected 3PCFs.
+  - **Random terms.** All are analytic, so no random catalogue is needed. The random-vertex term $RDD$ of
+    $\zeta$ depends on the data's clustering and is computed from the data's pair sum with a tabulated
+    annulus-overlap kernel.
+  - **Jackknife.** `num_jk` gives a union-deletion jackknife with standard deviations, the covariance of the
+    modes $|n| \le$ `n_cov`, and every realisation with all its terms. It has **no edge correction**, so the
+    mean of the realisations is biased; use the full-sample value as the estimate.
+
+  Output is written under a new `3pcf` group ([Output](output_structure.md#three-point-correlations-measure_3pcf));
+  the definitions are on [Estimator definitions](estimator_definitions.md#projected-three-point-correlations-box)
+  and the sign conventions, including how they compare with TreeCorr, Orpheus and Vedder et al. (2026), on
+  [Conventions](conventions.md#three-point-correlations).
+
+  Validation ([Validation](validation.md)):
+  - **Raw multipoles** agree with TreeCorr 5.1.4 to $\le2\times10^{-7}$ and with Orpheus to machine precision.
+  - **Random terms** agree with explicit random catalogues at realistic densities. The amplitude of $RDD$ is
+    within $8\times10^{-4}$.
+  - **Null tests and known answers.** The null tests pass, and catalogues with planted triangles return
+    their known amplitude within 1%.
+
+  A new class, `Measure3PCFBox`, and new modules `triplet_kernel` and `threept_analytic`. Nothing changes for the existing
+  methods.
+
 - **3D alignment in periodic boxes: `MeasureIABox.measure_xi_3d`.** Measures how 3D major axes align, in bins
   of the 3D separation $r$ (whole spherical shells, no projection). The input is 3D axis directions, an
   $(M, 3)$ `Axis_Direction`; the axis ratio `q` and the line of sight `LOS` are optional for it. `corr_type`

@@ -16,7 +16,7 @@ class Measure3PCFBox(MeasureIABase, ReadData):
 	r"""Class that contains the methods for the projected three-point correlations of a periodic box, with
 	optional delete-one sub-box jackknife realisations (union deletion, no edge correction): the position-position-shape $\Gamma_{gg+}$ (shape at the vertex) and the position-only
 	$\zeta_{ggg}$, as multipoles in the angle between the two legs. See ``MeasureIABox.measure_3pcf`` for the
-	definitions and ``plans/3PCF_PLAN.md`` for the design.
+	options, and the Estimator definitions and Conventions pages of the documentation for the definitions.
 
 	Methods
 	-------

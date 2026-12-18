@@ -127,6 +127,58 @@ hold their `_SD`/`_SS` and `_DD` sums; those of the three `xi_*` groups hold the
 `ReadData.read_MeasureIA_output` does not read these groups yet: read them with `read_cat` and a `sub_group`
 such as `"3d/ED/"`, or with `h5py`.
 
+## Three-point correlations (`measure_3pcf`)
+
+The 3PCFs are written under a `3pcf` group (below `Snapshot_[snapshot]` if a snapshot is given), with one
+subgroup per statistic (see [Estimator definitions](estimator_definitions.md#projected-three-point-correlations-box)).
+Throughout, $n_r$ is the number of separation bins, $N_n = 2n_\mathrm{max}+1$ the number of modes, and
+$N_\theta$ = `num_bins_theta`. Multipole arrays are indexed `[n, r1, r2]` and run from
+$n = -n_\mathrm{max}$ to $n_\mathrm{max}$, as listed in `_n`.
+
+```
+[output_file_name]
+└── 3pcf
+	├── gg_plus										corr_type 'gg+' or 'both'
+	│	├── [dataset_name]							Gamma_n, (N_n, n_r, n_r) complex
+	│	├── [dataset_name]_SDD						raw S D D_n, divided by 2R, (N_n, n_r, n_r) complex
+	│	├── [dataset_name]_SRD						analytic S R D at n = +1, (n_r, n_r) complex
+	│	├── [dataset_name]_SDR						analytic S D R at n = -1, (n_r, n_r) complex
+	│	├── [dataset_name]_RRR						analytic R R R at n = 0, (n_r, n_r)
+	│	├── [dataset_name]_SD						2-point sum SD(r) of the random-leg terms, (n_r,) complex
+	│	├── [dataset_name]_n						mode indices n, (N_n,)
+	│	├── [dataset_name]_r						separation bin centres, (n_r,)
+	│	├── [dataset_name]_binned					with num_bins_theta: Gamma averaged over each theta bin,
+	│	│											(n_r, n_r, N_theta) complex
+	│	├── [dataset_name]_theta					with num_bins_theta: theta bin centres on [0, 2 pi)
+	│	├── [dataset_name]_mean_[num_jk]			with num_jk: mean of the realisations (biased, see below)
+	│	├── [dataset_name]_jackknife_[num_jk]		jackknife std, complex: std(Re) + i std(Im)
+	│	├── [dataset_name]_jackknife_cov_[num_jk]	covariance of [Re, Im] of the modes |n| <= n_cov
+	│	├── [dataset_name]_jackknife_cov_n_[num_jk]	the modes in that covariance
+	│	├── [dataset_name]_binned_mean_[num_jk]		with num_bins_theta and num_jk: as above, for _binned
+	│	├── [dataset_name]_binned_jackknife_[num_jk]
+	│	└── [dataset_name]_jk[num_jk]				jackknife realisations
+	│		└── [dataset_name]_[i][suffix]			realisation i, from 0 to num_jk - 1, with every suffix above
+	└── ggg											corr_type 'ggg' or 'both'
+		├── [dataset_name]							zeta_n, (N_n, n_r, n_r) complex
+		├── [dataset_name]_DDD						raw D D D_n, (N_n, n_r, n_r) complex
+		├── [dataset_name]_RDD						analytic random-vertex term, (N_n, n_r, n_r) complex
+		├── [dataset_name]_DDR						analytic D D R at n = 0, (n_r, n_r)
+		├── [dataset_name]_DRD						analytic D R D at n = 0, (n_r, n_r)
+		├── [dataset_name]_RRR						analytic R R R at n = 0 (= Q), (n_r, n_r)
+		├── [dataset_name]_DD						weighted pair counts DD(r) around the vertices, (n_r,)
+		└── ...										_n, _r, _binned, _theta and the jackknife entries, as for gg_plus
+```
+
+Notes:
+- **What is stored.** Every term is written, so the estimator can be rebuilt or changed, for example with
+  explicit randoms. $\Gamma_n = (SDD_n - SRD\,\delta_{n,1} - SDR\,\delta_{n,-1})/RRR$ and
+  $\zeta_n = [DDD_n - RDD_n - \delta_{n0}(DDR + DRD - 2RRR)]/RRR$.
+- **Jackknife.** Use the full-sample `[dataset_name]` as the estimate, not `_mean_[num_jk]`: without an edge
+  correction the mean of the realisations is biased (see
+  [Covariance](estimator_definitions.md#three-point-correlations)).
+- **Reading.** `ReadData.read_MeasureIA_output` does not read these groups. Use `read_cat` with
+  `sub_group="3pcf/gg_plus/"` (or `"3pcf/ggg/"`), or `h5py`.
+
 ## Box vs lightcone
 
 The structure above applies to both `MeasureIABox` and `MeasureIALightcone`. Two things differ:

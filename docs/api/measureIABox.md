@@ -15,5 +15,6 @@
         - measure_xi_w
         - measure_xi_multipoles
         - measure_xi_3d
+        - measure_3pcf
         - measure_galaxy_contributions
         - assign_jackknife_patches

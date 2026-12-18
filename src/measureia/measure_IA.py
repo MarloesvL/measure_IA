@@ -734,7 +734,8 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 			every triangle with a member in sub-box k (union deletion) and uses the analytic random terms of the
 			remaining volume V (1 - 1/num_jk) with its own weight sums and responsivity. There is **no edge
 			correction**: the random terms ignore the hole the deleted sub-box leaves, so the realisations are
-			biased near its boundary (largest when r_max is not small next to the sub-box size).
+			biased near its boundary (largest when r_max is not small next to the sub-box size), and so is their mean:
+			use the full-sample statistic as the estimate and the jackknife only for its errors.
 		n_cov : int or NoneType, optional
 			With a jackknife, the covariance is written for the modes $|n| \le$ n_cov only (the full covariance of
 			$(2n_{max}+1) n_r^2$ complex values is usually too large to store); the realisations are all written,
@@ -752,11 +753,14 @@ class MeasureIABox(MeasureWBox, MeasureMultipolesBox, MeasureWBoxJackknife, Meas
 
 		Notes
 		-----
-		Estimators (plans/3PCF_PLAN.md; analytic random terms of a uniform periodic box, no random catalogues):
+		Estimators (analytic random terms of a uniform periodic box, no random catalogues; derived on the Estimator
+		definitions page of the documentation, with the sign conventions and their relation to TreeCorr, Orpheus and
+		Vedder et al. 2026 on the Conventions page):
 		$\Gamma_n = (SDD - SRD - SDR)_n / RRR_0$ and $\zeta_n = [DDD - RDD - \delta_{n0}(DDR + DRD - 2RRR)]_n / RRR_0$,
 		where $RDD$ is computed analytically from the data's pair counts. Output groups (under the snapshot group):
 		'3pcf/gg_plus' and '3pcf/ggg', holding the statistic, every term, the mode indices ('_n') and the separation
-		bin centres ('_r'). 'ggg' needs r_max and pi_max at most a quarter of the box.
+		bin centres ('_r'); see the Output page of the documentation. 'ggg' needs r_max and pi_max at most a quarter
+		of the box.
 
 		With a jackknife, each group also holds '{dataset_name}_mean_{N}', '_jackknife_{N}' (std; complex, with the
 		std of the real parts as its real part and that of the imaginary parts as its imaginary part),

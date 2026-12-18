@@ -131,5 +131,38 @@ mi.measure_xi_3d(dataset_name="ds1", corr_type="all", num_jk=27, temp_file_path=
 
 `corr_type` is one of `'gg'`, `'g+'` ($\xi_{ED}$), `'++'` ($\xi_{EE}$), `'both'` (`'g+'` and `'gg'`), `'ED'`,
 `'EE'` or `'all'`. The jackknife and its [edge correction](estimator_definitions.md#3d-statistics) work as for
-`measure_xi_w`. The box example notebook ends with a 3D measurement on a mock with 3D axes,
+`measure_xi_w`. The box example notebook has a 3D measurement on a mock with 3D axes,
 `measureia.mocks.radial_alignment_box_mock_3d`.
+
+## Three-point correlations (box)
+
+`measure_3pcf` measures the projected 3PCFs $\Gamma_{gg+}$ (a shape at the vertex of each triangle, two positions
+on its legs) and $\zeta_{ggg}$. They are measured as multipoles $n = -n_\mathrm{max}\dots n_\mathrm{max}$ in the
+opening angle $\theta$, and optionally also binned in $\theta$ (see
+[Estimator definitions](estimator_definitions.md#projected-three-point-correlations-box)). The input is the
+usual box data dictionary:
+
+```python
+mi = MeasureIABox(data=data_dict, output_file_name="./outfile.hdf5", boxsize=205.0,
+				  separation_limits=[0.3, 8.0], num_bins_r=8, pi_max=20.0, num_nodes=4)
+mi.measure_3pcf(dataset_name="ds1", corr_type="both", n_max=20, num_bins_theta=16, num_jk=27,
+				temp_file_path="./")
+```
+
+- **`corr_type`** is `'gg+'`, `'ggg'` or `'both'`.
+- **Separation bins.** Both legs use the object's separation bins, so the output has $n_r^2$ entries per mode.
+  Each leg is cut at $|\Pi| < $ `pi_max` from the vertex.
+- **`n_max`** (default 20) sets the number of multipoles.
+- **`num_bins_theta`** adds the statistic averaged over equal $\theta$ bins on $[0, 2\pi)$.
+- **Jackknife.** `num_jk` adds the jackknife realisations and errors. There is **no edge correction**, so take
+  the full-sample value as the estimate and the jackknife for its errors only; see the
+  [caveat](estimator_definitions.md#three-point-correlations).
+- **Responsivity.** The shapes are divided by $2\mathcal{R}$ unless `responsivity=False`.
+- **Sign.** $\mathrm{Re}\,\Gamma$ is positive for radial alignment, as $w_{g+}$ is. To compare with V26 or
+  Orpheus, see [Conventions](conventions.md#three-point-correlations).
+
+**Cost.** The first call in a session also builds the kernel table of the $RDD$ term, once per binning and
+$n_\mathrm{max}$. For 10 separation bins it takes about 30 s on one core at $n_\mathrm{max} = 20$, and about
+7 minutes at $n_\mathrm{max} = 100$. It is built in parallel when `num_nodes > 1`, and later calls reuse it. Rough timings are on [Performance](performance.md).
+
+The box example notebook ends with a 3PCF measurement of the radial-alignment mock.

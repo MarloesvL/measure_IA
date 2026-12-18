@@ -173,6 +173,20 @@ The shape of 'Axis_Direction' decides what the object can measure. With $(M, 3)$
 `measure_xi_3d` raises. To measure both from one catalogue, create one object for each. `measure_xi_3d` is box
 only.
 
+## Three-point correlations (box)
+
+`measure_3pcf` (see [Estimator definitions](estimator_definitions.md#projected-three-point-correlations-box))
+takes the usual [box input](#box-input), with no new keys:
+- **Shapes.** `'gg+'` needs projected $(M, 2)$ axes and `q`, as for $w_{g+}$. `'ggg'` uses only the
+  positions and weights.
+- **Line of sight.** `'LOS'` is required for both.
+- **Bins.** It uses the object's separation bins and `pi_max`; `num_bins_pi` plays no role. The smallest bin
+  edge must be above zero.
+- **Box size.** Set `pi_max` explicitly: its default, half the box, is too large for `'ggg'`, which needs
+  $r_\mathrm{max}$ and $\Pi_\mathrm{max}$ at most a quarter of the box (`'gg+'` allows half).
+
+`measure_3pcf` is box only.
+
 ## Custom key names
 
 The default key names above can be overridden at initialisation, so you can pass dictionaries that already

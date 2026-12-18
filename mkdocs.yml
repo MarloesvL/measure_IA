@@ -34,6 +34,7 @@ nav:
           - MeasureMBoxJackknife: api/MeasureMBoxJackknife.md
           - Measure3DBox: api/Measure3DBox.md
           - Measure3DBoxJackknife: api/Measure3DBoxJackknife.md
+          - Measure3PCFBox: api/Measure3PCFBox.md
       - Lightcone backends:
           - MeasureWLightcone: api/MeasureWLightcone.md
           - MeasureMultipolesLightcone: api/MeasureMLightcone.md

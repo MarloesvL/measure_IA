@@ -1,6 +1,6 @@
 # Projected three-point correlations (position–position–shape) for periodic boxes: plan
 
-Status: **December 2026; M0–M3b done, M4 done (V26: the authors run it themselves, M4-8); D1–D12 decided, D13 open.** Branch `feature/threept`
+Status: **December 2026; M0–M3b done, M4 and M5 done (V26: the authors run it themselves, M4-8); D1–D12 decided, D13 open.** Branch `feature/threept`
 (off `dev`). The prototype is on `feature/threept-prototype`.
 Background: the prototype and design notes in `prototypes/threept/` (method, timings, the case for
 box-only). This plan turns them into milestones and lists the decisions that are still open (§6).
@@ -146,7 +146,7 @@ then checks every term above against an explicit random catalogue. The analogous
 - θ output tested against brute-force θ bins.
 
 Timing done: raw counting is 2–7× slower per core than TreeCorr; the full measurement takes 8–14 s on 10 cores at n_max 20. Radial example done. V26: no reproduction here (M4-8); the convention mapping goes into the M5 docs |
-| 5 | Docs: estimator definitions (including the derivation of the analytic terms), input / output, usage, example, CHANGELOG; the jackknife caveat (no edge correction) | strict docs build |
+| 5 ✅ | Docs: estimator definitions (including the derivation of the analytic terms), input / output, usage, example, CHANGELOG; the jackknife caveat (no edge correction) | strict docs build. **Done (2026-12-18):** new sections in estimator_definitions (triangles, ×-projection, multipoles, estimators with every analytic term including RDD, angle bins, symmetries, limits; jackknife caveat under Covariance), conventions (sign and the TreeCorr / Orpheus / V26 mapping), input, usage, output_structure, performance (timing and the full-estimator comparison), API page `Measure3PCFBox`, a 3PCF section in the box example notebook, CHANGELOG, roadmap. Strict build passes; the sandbox cannot start a Jupyter kernel, so the notebook was run as a script |
 
 ## 6. Open decisions
 
