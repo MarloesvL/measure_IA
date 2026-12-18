@@ -1,0 +1,119 @@
+{
+ "rows": [
+  {
+   "L": 205.0,
+   "nbar": 0.003,
+   "N": 25828,
+   "N_shape": 22957,
+   "binning": "B10",
+   "pi_max": 20.0,
+   "n_max": 20,
+   "shapes": "subset",
+   "weights": "uniform",
+   "dropped_edge_ties": [
+    20,
+    19
+   ],
+   "seconds_measureia": 35.10892677307129,
+   "seconds_treecorr": {
+    "gg+": 0.6935861110687256,
+    "ggg": 0.5365679264068604
+   },
+   "gplus": {
+    "max_rel_overall": 4.777276166094072e-08,
+    "max_rel_per_mode": 2.5194566821948463e-06,
+    "max_abs_tc": 1154172.064825312
+   },
+   "ggg": {
+    "max_rel_overall": 8.181571251208374e-10,
+    "max_rel_per_mode": 2.532324241039445e-08,
+    "max_abs_tc": 270816748.0
+   }
+  },
+  {
+   "L": 205.0,
+   "nbar": 0.003,
+   "N": 14315,
+   "N_shape": 11471,
+   "binning": "B10",
+   "pi_max": 60.0,
+   "n_max": 20,
+   "shapes": "disjoint",
+   "weights": "random",
+   "dropped_edge_ties": [
+    45,
+    17
+   ],
+   "seconds_measureia": 4.9879209995269775,
+   "seconds_treecorr": {
+    "gg+": 0.5986080169677734
+   },
+   "gplus": {
+    "max_rel_overall": 1.988844349315406e-07,
+    "max_rel_per_mode": 4.847502587730064e-06,
+    "max_abs_tc": 650421.8171876464
+   }
+  },
+  {
+   "L": 205.0,
+   "nbar": 0.01,
+   "N": 85876,
+   "N_shape": 85876,
+   "binning": "B10",
+   "pi_max": 20.0,
+   "n_max": 20,
+   "shapes": "same",
+   "weights": "random",
+   "dropped_edge_ties": [
+    272,
+    272
+   ],
+   "seconds_measureia": 41.924495220184326,
+   "seconds_treecorr": {
+    "gg+": 9.363990068435669,
+    "ggg": 7.548013925552368
+   },
+   "gplus": {
+    "max_rel_overall": 2.5814088568712215e-08,
+    "max_rel_per_mode": 3.202565959559432e-06,
+    "max_abs_tc": 12480809.3169245
+   },
+   "ggg": {
+    "max_rel_overall": 5.859527524425865e-10,
+    "max_rel_per_mode": 1.9539016051561756e-08,
+    "max_abs_tc": 9423543759.783998
+   }
+  },
+  {
+   "L": 205.0,
+   "nbar": 0.003,
+   "N": 25828,
+   "N_shape": 22957,
+   "binning": "B10",
+   "pi_max": 20.0,
+   "n_max": 100,
+   "shapes": "subset",
+   "weights": "random",
+   "dropped_edge_ties": [
+    20,
+    19
+   ],
+   "seconds_measureia": 418.6633138656616,
+   "seconds_treecorr": {
+    "gg+": 3.1897058486938477,
+    "ggg": 2.2846527099609375
+   },
+   "gplus": {
+    "max_rel_overall": 8.984065500713871e-08,
+    "max_rel_per_mode": 2.115188679788014e-05,
+    "max_abs_tc": 1161205.5680652726
+   },
+   "ggg": {
+    "max_rel_overall": 9.886375947966355e-10,
+    "max_rel_per_mode": 3.536383416197322e-05,
+    "max_abs_tc": 270375970.19713694
+   }
+  }
+ ],
+ "treecorr": "5.1.4"
+}

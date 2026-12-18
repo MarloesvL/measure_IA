@@ -7,6 +7,16 @@ Sources:
 - **V26:** Vedder et al. (2026), arXiv:2601.17914 (the IA measurement; estimator Eq. 16).
 - **P24:** Porth et al. (2024), A&A 689, A227, arXiv:2309.08601 (the ×-projection and the multipole
   factorisation, GGG only).
+- **PHS21:** Philcox, Hou & Slepian (2021), arXiv:2108.01670: the first detection of the connected
+  4PCF (BOSS CMASS, spherical-harmonic multiplets). This is V26's "Philcox et al. 2021a", cited in
+  V26 §3.1.3 for the disconnected parts that the random terms carry. It is **not** a source of the
+  formulas here. It is cited where it supports a choice:
+  - the edge correction (Eqs. 11, 13–15);
+  - the removal of the disconnected part inside the estimator (§III.1, Eq. 22);
+  - the exclusion of coincident bins (after Eq. 10).
+
+  The equation numbers were checked verbatim in the arXiv HTML (v1, via a sub-agent, 2026-12-16).
+  App. A (Eqs. 61–64) was not checked verbatim, so it is cited by section only.
 
 Both papers were read from their arXiv HTML via a sub-agent; the formulas below were derived here
 and then checked numerically, so they do not rely on that reading.
@@ -63,7 +73,9 @@ With W_m(i, r) = Σ_{j∈r} w_j e^{imφ_j}:
     Z_n(r₁, r₂) = Σ_i ε_i W_{n−1}(i, r₁) W_{−n−1}(i, r₂)  −  δ_{r₁r₂} Σ_i ε_i Σ_{j∈r₁} w_j² e^{−2iφ_j}
 
 The j = k term has θ = 0, so it is the same for every n, and it sits only on the diagonal
-r₁ = r₂. For ggg (vertex weight w_i, no shape) the indices are (n, −n) and the self-term is
+r₁ = r₂. (PHS21 face the same shot-noise term in the 4PCF and avoid it by keeping only
+non-coincident radial bins, a < b < c, after their Eq. 10. Subtracting it exactly, as here, keeps
+the diagonal r₁ = r₂.) For ggg (vertex weight w_i, no shape) the indices are (n, −n) and the self-term is
 Σ_i w_i Σ_j w_j².
 
 **Checks:**
@@ -118,6 +130,9 @@ N(N−1) correction. With the definition of Z(θ) above, RRR(θ) = RRR₀ / 2π,
 
 and a θ bin is the average of e^{inθ} over the bin. Because RRR has only n = 0 in a box, dividing
 by it never mixes multipoles (P24's mode-coupling matrix, Eqs. 35–37, is the identity here).
+PHS21 show the same reduction for the 4PCF: their edge correction ζ = M⁻¹ N / R₀₀₀ (Eqs. 13–14,
+with N = D − αR, Eq. 11) collapses in a uniform periodic box to division by the analytic monopole
+(Eq. 15). A lightcone version of this 3PCF would need the 2D coupling matrix again.
 
 So the connected ggI is the raw multipoles minus a two-point correction at n = ±1, and nothing else.
 
@@ -161,6 +176,12 @@ on the data's clustering:**
 Numerically (**D**, clustered data, 40× random vertices) RDD at n = 0 is **2.6, 2.0, 1.4 and 1.1
 times** its Poisson value Q on the diagonal bins (0.5 → 10 cMpc/h), and it has non-zero n ≠ 0 parts
 (13% of Q). So the connected ggg needs RDD.
+
+Removing the disconnected part inside the estimator, not by modelling it, is the choice PHS21 make
+for the 4PCF. Their §III.1 builds the disconnected estimator from measured 2PCFs and subtracts it
+(Eq. 22). The reason they give: modelling it instead "requires an accurate model of the two-point
+function across a large range of scales" (§III), and the subtraction cancels the partially coupled
+covariance terms (§VI.3, footnote 16). The same reasoning applies here to the DD terms and to RDD.
 
 **Analytic RDD (derived here).** Write the vertex → j vector as u, and the j → k pair separation
 as s = x_k − x_j (projected) and Δz (line of sight). The integral over the vertex position

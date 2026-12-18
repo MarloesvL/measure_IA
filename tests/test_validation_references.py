@@ -36,6 +36,7 @@ import run_lightcone_treecorr as lc_treecorr
 import run_lightcone_shape_shape_treecorr as lc_shape_shape
 import run_lightcone_treecorr_cov as lc_treecorr_cov
 import run_plane_parallel as plane_parallel
+import run_3pcf_treecorr as box_3pcf_treecorr
 from measureia.mocks import (radial_alignment_box_mock, responsivity,
                              radial_alignment_lightcone_mock, radial_alignment_box_mock_3d)
 
@@ -44,6 +45,7 @@ _BOX_SS_REF = box_shape_shape.REFERENCE_FILE
 _BOX_3D_REF = box_3d.REFERENCE_FILE
 _LC_REF = lc_treecorr.REFERENCE_FILE
 _LC_SS_REF = lc_shape_shape.REFERENCE_FILE
+_BOX_3PCF_REF = box_3pcf_treecorr.REFERENCE_FILE
 
 
 def _reference_patches(reference_file, ia, data, randoms, num_jk, seed):
@@ -216,6 +218,48 @@ class TestBoxShapeShapeAgainstHalotools:
         w_pp = np.abs(box_shape_shape_results["w_plus_plus"])
         w_px = np.abs(box_shape_shape_results["w_plus_cross"])
         assert np.max(w_px) < 0.25 * np.max(w_pp)
+
+
+requires_box_3pcf_reference = pytest.mark.skipif(
+    not os.path.exists(_BOX_3PCF_REF),
+    reason="no committed TreeCorr 3PCF reference outputs; run "
+           "validation/run_3pcf_treecorr.py reference with treecorr installed first",
+)
+
+
+@pytest.fixture(scope="module")
+def box_3pcf_results():
+    """measure_3pcf's raw SDD_n and DDD_n on the 3PCF reference catalogue (single core)."""
+    return box_3pcf_treecorr.run_measureia_reference(threads=1)
+
+
+@requires_box_3pcf_reference
+class TestBox3PCFAgainstTreecorr:
+    """Raw triplet multipoles of measure_3pcf against TreeCorr's GNN / NNN LogMultipole.
+
+    TreeCorr has no periodic box with a line-of-sight window. So the box is placed far away on the
+    sky, the legs are padded with periodic images, and metric='Rperp' with min/max_rpar = -/+ Pi
+    gives the per-leg Pi cut. Galaxies whose pairs fall within 1e-5 of a bin edge are dropped,
+    because the sky placement moves separations by about 1e-6 (validation/run_3pcf_treecorr.py,
+    plans/3PCF_M4_DESIGN.md). The agreement is about 1e-7 of each mode's largest value; it is
+    limited by the sky placement, not by measureia."""
+
+    def test_reference_binning_matches(self):
+        with h5py.File(_BOX_3PCF_REF, "r") as f:
+            np.testing.assert_allclose(f["r_bins"][:], box_3pcf_treecorr.reference_r_bins(), rtol=1e-12)
+            assert f.attrs["n_max"] == box_3pcf_treecorr.REF["n_max"]
+
+    @pytest.mark.parametrize("key", ["SDD", "DDD"])
+    def test_raw_multipoles_match_treecorr(self, box_3pcf_results, key):
+        with h5py.File(_BOX_3PCF_REF, "r") as f:
+            ref = f[key][:]
+        ours = box_3pcf_results[key]
+        assert ours.shape == ref.shape
+        # every mode n = -n_max..n_max (TreeCorr's sign, no conjugation), relative to its own scale
+        for n in range(ref.shape[0]):
+            scale = np.abs(ref[n]).max()
+            assert np.abs(ours[n] - ref[n]).max() <= 1e-5 * scale, n
+        assert np.abs(ours - ref).max() <= 1e-6 * np.abs(ref).max()
 
 
 requires_box_3d_reference = pytest.mark.skipif(

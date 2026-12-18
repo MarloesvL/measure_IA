@@ -579,3 +579,476 @@ identical between the codes, the r–μ binning is not.
   multipole realisations agree to ≤0.6%, jackknife stds to ≤3.5% (worst
   bin); pair counts to ≤2×10⁻³. Own-convention std ratios are banded at
   0.3–2.0 (the empty-cell policy bites harder on the sparser r–μ grid).
+
+## Projected 3PCF: analytic random terms (`run_3pcf_randoms.py`)
+
+`measure_3pcf` uses no random catalogue. Every random term of Γ_n (`gg+`) and
+ζ_n (`ggg`) is analytic: the random-*leg* terms are closed-form volumes times
+data counts, and the random-*vertex* term RDD of the connected ggg is a pair
+sum against a tabulated annulus-overlap kernel. This section tests every one of
+them against explicit random catalogues at realistic densities and box sizes
+(plans/3PCF_PLAN.md §7a). No external package is needed.
+
+- **Independent engine** (`threept_randoms_lib.explicit_multipoles`): a
+  separate multipole accumulator that takes explicit vertex and leg catalogues
+  and shares no code with `triplet_kernel.py`. It matches the package kernel to
+  10⁻¹⁵ on data-only catalogues.
+- **Catalogues.** The radial-alignment mock (`radial_alignment_box_mock`,
+  clustered satellites around centrals) at L = 205 cMpc/h and n̄ = 10⁻³,
+  3×10⁻³ and 10⁻² (cMpc/h)⁻³, and at L = 450 cMpc/h and n̄ = 3×10⁻³.
+  - The shape sample is the same as the position sample, a subset of it, or
+    disjoint from it.
+  - Weights are uniform or random.
+  - Binning: 10 log bins from 0.1 to 20 cMpc/h (`B10`), 4 log bins up to
+    L/4 (`BL4`), or 5 bins from 0.01 to 1 cMpc/h (`Bsmall`).
+  - Π_max is 20 or 60; n_max is 20 or 100.
+- **Scores.** For each entry (real and imaginary parts separately) the residual
+  explicit − analytic is divided by its scatter between independent random
+  catalogues. With n catalogues that z follows t(n − 1), and the summary quotes
+  the same statistics for t draws as a control.
+  - The entries of one catalogue share its randoms, so they are correlated. The
+    goodness-of-fit p-value therefore comes from a **sign-flip permutation
+    test**: whole catalogues flip sign, which keeps the correlation.
+  - With few catalogues p can take only a few values: with n catalogues the
+    smallest non-zero p is 1/(2^(n−1) − 1).
+  - Two further checks: the **amplitude bias**, the residual projected on the
+    expected term, with its error from the catalogue scatter; and the shrinking
+    of the residual as 1/√N_R.
+- **Outputs**: `validation/3pcf_randoms/<stage>.json` (summaries) and `.npz`
+  (arrays: the explicit catalogues of the rdd stage, the null realisations, the
+  estimator residuals, the jackknife realisations). Run
+  `python validation/run_3pcf_randoms.py <stage>`, or add `--quick` for a
+  minutes-long check of the script.
+
+### Random-leg terms (stage `legs`)
+
+SRD, SDR and SRR (gg+) and DRD, DDR, DRR, RDR, RRD and RRR (ggg) are tested from
+a random subsample of vertices with explicit random legs. Each is compared with
+its analytic expectation given those vertices.
+
+There are five configurations: n̄ = 10⁻³ to 10⁻², L = 205 and 450, Π_max 20 and
+60, n_max 20 and 100, uniform and random weights, and shape samples that are
+the same, a subset or disjoint. Each runs at two or three of 1×, 4× and 16×
+randoms, with 6 catalogues. Entries are scored only if each leg bin holds at
+least 30 expected random legs.
+
+- **Result** (2026-12-15): every term is consistent with the random noise.
+  - The fraction of |z| > 3 is 0.023–0.041, against 0.030 expected.
+  - Sign-flip p values spread over 0–1, with no more small ones than chance
+    gives across 99 (term, configuration, size) tests. Pairs such as SRD and
+    SDR are mirror images, so about 70 of them are independent.
+  - Amplitude biases are within 2.8σ of zero (largest: SRD at n̄ = 10⁻³,
+    −4×10⁻³ ± 1.5×10⁻³ of the term).
+  - The residuals shrink about 2× for each 4× in randoms.
+
+### Random-vertex term RDD (stages `rdd`, `rddgrid`, `kernel`)
+
+RDD_n = n̄ Σ_s H(s) K_n(s): H is the data pair histogram in projected separation
+s on a fixed s grid (linear cloud-in-cell weights, line-of-sight overlap
+2Π − |Δz|). K_n^{ab}(s) is the annulus-overlap kernel, from Gauss–Legendre
+quadrature in polar coordinates.
+
+- **The s grid** holds every kink of the kernel, s = |x ± y| for bin edges x and
+  y. Each interval between kinks has 16 steps, and a 2% log grid is added on
+  top. A plain log grid misses a narrow bin next to a wide one, by up to 3×10⁻³
+  of RDD.
+- **Quadrature nodes** scale with n_max: (24 + n_max/4) × (64 + 2 n_max).
+  Doubling them changes ζ by ≤ 10⁻⁶. The exception is the small-scale
+  binning at n_max 100, where ζ changes by up to 3×10⁻⁵, which is still
+  ≤ 6×10⁻⁴ of the Poisson error (stage `kernel`).
+- **Normalisation of the table.** Linear interpolation between grid nodes still
+  misses about 10⁻⁴ of RDD near the kinks. RDD enters ζ at order one, so that is
+  a bias of about 10⁻⁴ in ζ. The `ggg` null test caught it: a constant −8×10⁻⁵ in
+  the largest bins at both densities, up to 4.4σ of one realisation.
+  - Almost all of that error is in the *unclustered* part of the pair
+    distribution. For that part the table's integrals are known exactly:
+    ∫K₀ d²s = A_a A_b and ∫K_{n>0} d²s = 0.
+  - `measure_3pcf` therefore rescales the table so that these hold exactly in
+    the histogram's own weights (`rdd_histogram_weights`). The rescaling is a
+    one-off pass over the cached table and costs nothing measurable.
+  - Against an 8× finer grid, the largest error per entry in units of one
+    realisation's σ (Cox null, n̄ = 10⁻²) falls from 4.4 to 0.004. A 2× finer
+    grid without the rescaling would leave 0.74, a 4× finer one 0.21.
+  - **Stage `kernel`** covers all three binnings at n_max 20 and 100, on
+    clustered data with n̄ = 10⁻² (2026-12-16):
+    - After rescaling, the identities hold to ≤ 1.2×10⁻¹⁵; before it they were
+      off by up to 1.8×10⁻⁴.
+    - Against a 4× finer grid, the largest change in ζ per entry is
+      ≤ 0.46 of its Poisson error 1/√Q (BL4 at n_max 100; ≤ 0.19 otherwise).
+      Without the rescaling it is up to 45 (BL4) and 8.2 (B10).
+    - 1/√Q is a lower bound on the real error, so in units of a
+      realisation's σ these numbers are smaller still.
+- **Result against explicit random vertices** (10×, 40× and 160× N_D; five
+  configurations including n_max 100, L = 450 with Π_max 60, and random weights;
+  2026-12-16, normalised table):
+  - **Amplitude bias:** between −1×10⁻⁴ and +8×10⁻⁴ of RDD in all 13 tests, at
+    most 2.5σ (+0.8 ± 0.3×10⁻⁴, BL4 at 160×).
+  - **Entry z-scores** match the t control: the fraction of |z| > 3 is 0.050–0.069
+    against 0.058 (0.090–0.107 against 0.095 with 3 catalogues), and sign-flip p is
+    0.33–1.0. The one exception is n̄ = 10⁻³ at n_max 100 with 160× (p < 1/7): a
+    sparse configuration with low-count entries, with rms z 1.67 against a control
+    of 1.68.
+  - **Mean residual** (stage `rddgrid`): with the normalised table it equals the
+    residual against a 4× finer grid to within 3% in every configuration (for
+    example 9.5 vs 9.8×10⁻⁶ of RDD). So what is left is noise, not grid error.
+    With the raw table it was up to 3× larger.
+  - With the raw (unnormalised) table, the largest random catalogues already
+    resolved the interpolation error. Their mean residual correlates at 0.96
+    with the change the 4× finer grid makes. Measured against the finer grid
+    it falls to the noise (2.9×10⁻⁵ → 1.0×10⁻⁵ of RDD, B10 at n̄ = 10⁻²).
+
+### Full estimator (stage `estimator`)
+
+Γ_n and ζ_n from `measure_3pcf`'s analytic terms are compared with the
+explicit-random estimator S D̃ D̃ / RRR and D̃ D̃ D̃ / RRR, where D̃ = D − R. The
+randoms carry weight −W_D/N_R, and the legs (and ggg vertices) are drawn from
+D ∪ R. Configurations: n̄ = 3×10⁻³ with a subset shape sample, 10⁻² with the
+same sample, and 10⁻³ with a disjoint sample. Each uses 6 random catalogues of
+10× (40× at 10⁻³).
+
+- **Result** (2026-12-16):
+  - gg+: sign-flip p 0.65–0.87; the fraction of |z| > 3 is 0.028–0.035
+    against 0.030; amplitude bias ≤ 0.5σ.
+  - ggg: sign-flip p 0.45 and 0.87; the fraction of |z| > 3 is 0.028 against
+    0.030; amplitude bias 0.0 ± 0.25% and −0.03 ± 0.23%.
+
+### Null tests (stage `nulls`)
+
+There are 40 realisations per configuration, measured through `measure_3pcf`
+at L = 205, n̄ = 3×10⁻³ and 10⁻². The comparison is against a t(39) control, and
+the p-value comes from sign flips sampled over realisations.
+
+- **gg+**: Poisson positions, with shapes linearly aligned with their
+  neighbours. That gives a two-point signal but no connected three-point one.
+  The connected Γ_n is consistent with zero at both densities:
+  - rms z is 1.03 and 1.01, against 1.03 for the control;
+  - the largest |z| is 4.0 and 5.1, against a 99th-percentile control of 4.6;
+  - sign-flip p is 0.84 and 0.35.
+
+  The raw SDD / RRR, without the random terms, is clearly non-zero (rms z 2.0
+  and 6.4), so the test has power.
+- **ggg**: Poisson samples of a Gaussian intensity field, which has no
+  connected three-point function. The connected ζ_n is consistent with zero at
+  both densities:
+  - rms z is 1.02 and 1.015, against 1.03 for the control;
+  - the largest |z| is 4.1 and 3.7, against a 99th-percentile control of 4.6;
+  - sign-flip p is 0.38 and 0.98.
+
+  Before the table normalisation the n̄ = 10⁻² case failed (rms z 1.53, largest
+  |z| 27.6), which led to the normalisation. The raw DDD / RRR is
+  strongly non-zero (rms z ~ 10²).
+
+### Jackknife without an edge correction (stage `jackknife`)
+
+Per realisation k, the package's union-deletion jackknife is compared with the
+explicit-random estimator of the same realisation. The analytic terms use
+V(1 − 1/N) and the retained weights, with no edge correction. On the explicit
+side, the randoms are deleted with sub-box k, and each realisation's random
+weight is set by its retained data weight (the λ-polynomial in the script).
+RRR_k comes from an independent random catalogue.
+
+There are two explicit random catalogues (10× N_D). Their difference sets the
+noise floor. The mock is at n̄ = 3×10⁻³, B10, n_max 4, and N_jk is 8, 27 or 64.
+
+- **Result** (2026-12-16, with the normalised RDD table):
+  - **The jackknife std is unbiased on average:** the analytic std over the
+    explicit one has a median of 0.97–0.99 (gg+) and 0.96–0.98 (ggg) across
+    N_jk 8–64.
+  - **Per entry it scatters beyond the noise floor:** at N_jk 64 the 5–95%
+    range is 0.88–1.22 for gg+ (floor 0.94–1.06) and 0.82–1.19 for ggg (floor
+    0.92–1.07). This is the hole
+    boundary that the analytic terms do not model, as for the 2-point box
+    jackknife without its edge correction.
+  - **The mean of the realisations is biased.** In ggg at n = 0 in the largest
+    bins the bias is 32, 9.5 and 4.2 jackknife-σ at N_jk 8, 27 and 64. In gg+
+    it is at most 3.1, 1.4 and 1.2. The median entry is 0.1–0.2σ, and 1–6%
+    (ggg) or 0.2–3% (gg+) of entries are above 1σ.
+  - So the full-sample measurement is the estimate. `_jackknife_` and
+    `_jackknife_cov_` give its error, and `_mean_` should not be used as an
+    estimate.
+
+### Limits of validity (stage `limits`)
+
+- **r_max = Π_max = L/4** (the largest the ggg allows; `measure_3pcf` refuses
+  beyond it). L = 100, n̄ = 3×10⁻³, r_max = Π_max = 25, against 40× explicit random
+  vertices: consistent. rms z is 1.76 against a control of 1.70, the fraction of
+  |z| > 3 is 0.060 against 0.058, and sign-flip p is 1.0.
+- **Very small bins** (0.01–1 cMpc/h at n̄ = 10⁻²): the expected random-vertex
+  triplet weight per entry is ~0.1. The explicit counts are then a handful of
+  triplets, so the z-scores are not Gaussian (11% of |z| > 3). The statistic carries no information there either.
+
+### Timing (stage `timing`)
+
+Single core, N = 86 148 (L = 205, n̄ = 10⁻²), B10. The kernel table is cached
+per binning and n_max and is built in parallel when `num_nodes > 1`.
+
+| Π_max, n_max | triplet pass | RDD pair histogram | kernel table | explicit 40× random vertices (estimate) |
+|---|---|---|---|---|
+| 20, 20 | 19 s | 38 s | 27 s | 2 150 s |
+| 20, 100 | 53 s | 38 s | 403 s | 11 060 s |
+| 50, 20 | 74 s | 243 s | 27 s | 6 420 s |
+
+The analytic RDD costs about one to three triplet passes, against about 100
+for explicit random vertices. At large Π_max the pair histogram dominates,
+because its neighbour search covers a cube rather than the cylinder it needs.
+
+## Projected 3PCF: external codes and known answers (M4)
+
+Three independent checks of `measure_3pcf`: two external codes, TreeCorr and
+Orpheus, and toy catalogues whose answer is known in advance
+(plans/3PCF_M4_DESIGN.md). Results are in `validation/3pcf_treecorr/`,
+`validation/3pcf_orpheus/` and `validation/3pcf_toys/`. Every script takes
+`<stage> [--quick] [--threads N]`.
+
+### Raw multipoles vs TreeCorr (`run_3pcf_treecorr.py`, stage `raw`)
+
+TreeCorr (5.1.4) has no periodic box with a line-of-sight window, so the
+comparison is set up as follows:
+
+- **On the sky.** The box is placed at distance 10⁹ on the sky. Box (x, y, z)
+  maps to sky (D + z, −x, y), so box x points west, and g₁ + i g₂ = ε holds with
+  no sign change.
+- **Images.** The leg catalogue is padded with the periodic images within
+  r_max (in x, y) and Π_max (in z).
+- **Per-leg Π cut.** `metric='Rperp'` with `min_rpar = −Π`, `max_rpar = +Π`
+  applies the cut to the two vertex–leg pairs only, which is exactly
+  measureia's cut.
+- **Statistics.** GNN gives gg+ and NNN gives ggg, both with `LogMultipole`,
+  `bin_slop = 0` and `angle_slop = 0`. The vertex catalogue comes first.
+- **Edge ties.** Placing the box on the sky moves separations by about 10⁻⁶.
+  So a pair within 10⁻⁵ of a bin edge, or of the Π cut, can fall on different
+  sides in the two codes. The galaxies in such pairs are dropped from both
+  samples first: 0.1–0.3% of them. Without this, one mode differed by 10⁻³.
+- **TreeCorr version.** Use TreeCorr ≥ 5.1.4. In 5.1.3 `Periodic` with
+  `LogMultipole` was wrong for n ≠ 0 on wrapped pairs (up to 70×); 5.1.4 fixes
+  it. The comparison here does not use `Periodic`.
+
+All runs use L = 205 cMpc/h, the B10 binning (10 log bins, 0.1–20 cMpc/h),
+TreeCorr's sign (each triplet carries ε e^{−2iζ} = e₊ − i e×) and every mode
+n = −n_max..n_max. "Overall" is the largest difference over all modes, relative
+to the largest |value| of any mode; "per mode" scales each mode by its own
+largest |value|.
+
+| n̄ | Π_max | n_max | shapes, weights | gg+: overall / per mode | ggg: overall / per mode |
+|---|---|---|---|---|---|
+| 3×10⁻³ | 20 | 20 | subset, uniform | 5×10⁻⁸ / 2.5×10⁻⁶ | 8×10⁻¹⁰ / 2.5×10⁻⁸ |
+| 3×10⁻³ | 60 | 20 | disjoint, random | 2×10⁻⁷ / 4.8×10⁻⁶ | (ggg needs Π ≤ L/4) |
+| 10⁻² | 20 | 20 | same, random | 3×10⁻⁸ / 3.2×10⁻⁶ | 6×10⁻¹⁰ / 2.0×10⁻⁸ |
+| 3×10⁻³ | 20 | 100 | subset, random | 9×10⁻⁸ / 2.1×10⁻⁵ | 1×10⁻⁹ / 3.5×10⁻⁵ |
+
+At n_max 100 the per-mode figure grows because the highest modes are small, so
+rounding is relatively larger; the overall agreement does not change. The
+remaining differences come from placing the box on the sky, not from either
+code.
+
+**Reference test.** Stage `reference` writes
+`reference_outputs/box_3pcf_treecorr.hdf5`: L = 100, n̄ = 3×10⁻³, 8 log bins
+from 0.5 to 20, n_max 8, random weights. `TestBox3PCFAgainstTreecorr` in
+`tests/test_validation_references.py` checks every mode against it to 10⁻⁵ of
+that mode's scale, without TreeCorr installed. The measured agreement is
+5×10⁻⁸ for gg+ and 4×10⁻⁹ for ggg.
+
+### Explicit-random RDD with TreeCorr (stage `rdd`)
+
+This is an independent check of the analytic random-vertex term RDD. TreeCorr's
+NNN is run with explicit random vertices, weighted W_D/N_R, and the padded data
+as legs, at n̄ = 10⁻², B10, n_max 20, with 10× and 40× random catalogues (4 of
+each). It is scored as in M3b.
+
+| randoms | amplitude bias | rms z (control) | max \|z\| (control median) | fraction \|z\| > 3 (expected) | sign-flip p |
+|---|---|---|---|---|---|
+| 10× | 0.00 ± 0.03% | 1.71 (1.69) | 19 (24) | 0.055 (0.058) | < 1/7 |
+| 40× | −0.01 ± 0.01% | 1.57 (1.69) | 11 (24) | 0.050 (0.058) | 0.43 |
+
+These are consistent with noise. With 4 catalogues only 7 sign patterns exist,
+so p < 1/7 at 10× means only p < 0.14.
+
+### θ output
+
+TreeCorr's `toSAS()` is not compared, because it computes a different quantity
+from `num_bins_theta`:
+
+| | `num_bins_theta` | `toSAS()` |
+|---|---|---|
+| value in a bin | the truncated series averaged over the bin | the series read at the bin centre |
+| angle range | [0, 2π) | [0, π] only |
+| normalisation | divided by RRR₀ | divided by the data's own triplet weight per bin |
+| shear projection | ×-projection | TreeCorr's natural projection |
+
+Reading the series at the bin centre smooths over about 2π/(2n_max + 1),
+whatever the bin width, with negative side lobes. So once n_max is above the
+number of bins, the centre value is noisier than the bin and is not a bin
+count:
+
+- ggg, 16 bins over 2π: the median error on 1 + ζ is 1.1σ (n_max 20) and 2.9σ
+  (n_max 100) of the bin's Poisson error.
+- The two agree only near 2·n_max bins over 2π, which is TreeCorr's default
+  (n_max bins on [0, π]).
+
+The θ output is instead tested against the exact θ-binned triplet sums of the
+brute-force reference (`test_theta_bins_converge_to_binned_triplets`). This is
+user decision M4-6.
+
+### Timing (stage `timing`)
+
+Idle 12-core laptop, L = 205, B10 (0.1–20 cMpc/h), random weights, 2026-12-16.
+The raw-count columns are one core on both sides; the TreeCorr 5.1.4 macOS
+wheel has no OpenMP. TreeCorr counts the padded legs, 1.7–2.1 N.
+
+| n̄, Π_max, n_max | N | raw gg+: ours / TreeCorr | raw ggg: ours / TreeCorr | full `measure_3pcf`, both statistics, 10 cores |
+|---|---|---|---|---|
+| 3×10⁻³, 20, 20 | 25 848 | 1.9 s / 0.73 s | 1.9 s / 0.52 s | 12.4 s (includes the table build and JIT) |
+| 10⁻², 20, 20 | 86 148 | 19.4 s / 5.5 s | 19.0 s / 4.6 s | 7.6 s (table cached) |
+| 3×10⁻³, 20, 100 | 25 848 | 5.0 s / 2.4 s | 4.9 s / 1.5 s | 160 s (mostly the n_max 100 table) |
+| 3×10⁻³, 50, 20 | 25 848 | 7.3 s / 1.3 s | 7.2 s / 1.0 s | 13.8 s (table cached) |
+
+- **Raw counting:** TreeCorr is 2–7× faster per core, even with 1.7–2.1×
+  as many legs. Our kernel parallelises over vertices, so on 10 cores it
+  overtakes single-threaded TreeCorr. TreeCorr with OpenMP (Linux wheels)
+  was not tested.
+- **The full measurement** includes the analytic random terms. TreeCorr has
+  nothing comparable without explicit random catalogues: about 10–100× N_D
+  randoms, so 10–100× the counting.
+- **The RDD kernel table** costs about 10 s at n_max 20 and about 160 s at
+  n_max 100 on 10 cores. It is cached in memory per binning and n_max, so a
+  jackknife or a second call reuses it. A new session rebuilds it.
+
+**Full estimator, one core** (stage `fullcost`; L = 205, B10, Π_max 20,
+n_max 20, 2026-12-18).
+
+TreeCorr is run as one would run it on a box without its periodic mode,
+following V26 (which does not state its random fraction):
+- **gg+:** S D̃D̃ in one pass, with legs from D ∪ R and the randoms weighted
+  −W_D/N_R.
+- **ggg:** D̃D̃D̃, with both vertices and legs from D ∪ R.
+- **RRR:** the normalisation, from random vertices and random legs.
+
+Ours is `measure_3pcf('both')` with the kernel table cached. Building the
+table adds 27 s once per session.
+
+| n̄ | N | ours, both | TreeCorr, f = 3: S D̃D̃ / D̃D̃D̃ / RRR | TreeCorr, f = 10: S D̃D̃ / D̃D̃D̃ / RRR |
+|---|---|---|---|---|
+| 3×10⁻³ | 25 848 | 4.6 s | 2.3 / 7.9 / 3.7 s | 5.2 / 48 / 34 s |
+| 10⁻² | 86 148 | 48.5 s | 21 / 75 / 35 s | 50 / 479 / 347 s |
+
+- The TreeCorr times use `bin_slop = 0`. At TreeCorr's default
+  (`bin_slop ≈ 0.19`) they are 15–30% shorter.
+- At fixed density, both codes scale with volume. At n̄ = 3×10⁻³ and
+  10⁻² the f = 10 TreeCorr estimator for both statistics costs 18–19× ours
+  (14–16× at the default `bin_slop`).
+- Nearly all of that difference is in the terms with random *vertices*:
+  D̃D̃D̃ and RRR. The gg+ pass alone (S D̃D̃) costs about 2.6× TreeCorr's raw
+  SDD at f = 10, because its vertices are still only the shapes.
+- Our random terms are exact expectations. TreeCorr's explicit ones add noise
+  that falls only as the randoms grow (§ M3b).
+- **Extrapolated to L = 400 cMpc/h** by volume (× 7.4), one core:
+
+  | n̄ | N | ours, both | TreeCorr f = 10, gg+ (S D̃D̃ + RRR) | TreeCorr f = 10, both |
+  |---|---|---|---|---|
+  | 3×10⁻³ | 1.9×10⁵ | ~1 min | ~5 min | ~11 min |
+  | 10⁻² | 6.4×10⁵ | ~6.5 min | ~50 min | ~1.8 h |
+
+  - "Ours" includes the 27 s table build.
+  - TreeCorr is 15–25% faster at its default `bin_slop`.
+  - Without periodic mode, TreeCorr's vertices near a face have fewer
+    neighbours. That fraction is smaller in a larger box, so TreeCorr's
+    extrapolation may be about 5–10% low.
+### Orpheus (`run_3pcf_orpheus.py`)
+
+Orpheus (`orpheus-npcf` 0.7.1, Porth et al.; GPLv3, so it is not a dependency)
+is installed in the validation environment only.
+
+- **gg+, `3dbox` mode** (stage `gplus`). Orpheus's window is per leg,
+  |Δz| < Π, around the shape vertex, the same as ours. It does not wrap, so the
+  leg and random catalogues are padded with images.
+  - **Raw SDD:** it equals ours × (−1) for n = 0..n_max. The −1 is Orpheus's
+    tangential basis. The match is to 10⁻¹⁵ in both runs:
+    - n̄ = 3×10⁻³, subset shapes, uniform weights, 23k shapes;
+    - disjoint shapes, random weights.
+  - **Random terms:** Orpheus's explicit SRD, SDR and SRR, from 6 random
+    catalogues at 10×, against measureia's analytic terms, with both sides
+    using measureia's analytic RRR₀.
+    - Orpheus's own RRR cannot be used here. It takes its vertices from the
+      random catalogue, so the padded images would count as vertices with
+      cut-off neighbourhoods; it comes out 1.55× too large.
+    - Every term and the full Γ are consistent with the control: rms z
+      1.25–1.33 against 1.28, fraction above 3 about 0.03 as expected, p
+      0.10–0.90.
+    - Amplitude bias −0.32 ± 0.20% (subset) and −0.65 ± 0.29% (disjoint).
+      With 20 catalogues the disjoint setup gives −0.30 ± 0.17% and rms z 1.06
+      against 1.06. Any coherent bias is therefore below about 0.6% of Γ (2σ),
+      far below the 10× random catalogues' own noise.
+- **ggg** (stage `ggg`). Orpheus's NNN has no `3dbox` mode and is an
+  auto-correlation, so images would also act as vertices. The galaxies are kept
+  in x, y < L − 2 r_max (no pair wraps) and z < 15 < Π (no leg is cut, no
+  pair wraps in z), and Orpheus's exact mode is used (`tree_resos=[0]`).
+  - DDD agrees to 10⁻¹⁶ overall and 2×10⁻¹⁵ per mode: n̄ = 10⁻², 4024
+    galaxies, n_max 20.
+  - n = 0..n_max map directly, with no conjugation.
+
+### Planted triangles: a known answer (`run_3pcf_toys.py`, stage `planted`)
+
+**The catalogue.** A uniform background (n̄ = 3×10⁻³, L = 205, 26k galaxies
+with random shapes) plus 2000 planted triangles. Each triangle has:
+
+- a vertex v;
+- legs at the centres of bins 5 and 6 of B10, with opening angle 2.2 rad;
+- the vertex's major axis at δ = 0.3 rad from the bisector of its legs,
+  distortion 0.4;
+- a random rotation, and |Δz| < Π/2.
+
+**The expected answer.** Everything outside a triangle is uncorrelated with
+it, so in expectation:
+
+- ζ_n = Z_n/Q, where Z_n sums the triplets inside each triangle, every vertex;
+- Γ_n = N_t e₀ e^{2iδ} e^{∓inθ₀} / (2R RRR₀) at (r₁, r₂) and (r₂, r₁).
+
+These are computed from the geometry and the stated convention alone, with no
+package or test-reference code. So the test checks end to end:
+
+- the sign of θ;
+- e₊ − i e× (radial positive);
+- 2R, Q and RRR₀;
+- the connected subtraction (DDR, DRD, RDD);
+- the random legs (SRD, SDR).
+
+**Results.** 40 independent realisations per weighting. A is the fitted complex
+amplitude, which should be 1; the residual is measured − expected over all
+entries.
+
+| weights | ggg A | gg+ A | residuals (ggg / gg+): rms z (control 1.03), sign-flip p |
+|---|---|---|---|
+| uniform | 0.998 ± 0.007 | 1.005 − 0.002i ± 0.004 | 1.03 / 1.04, p 0.94 / 0.66 |
+| random | 0.987 ± 0.008 | 1.003 − 0.005i ± 0.004 | 1.00 / 1.03, p 0.12 / 0.78 |
+
+Wrong conventions are rejected clearly:
+
+| convention | fitted A |
+|---|---|
+| θ reversed or conjugated | 0.00–0.04 |
+| sign flipped | −1.0 |
+| 2R left out | 0.54 |
+| e₊ + i e× instead of e₊ − i e× | 0.37 + 0.94i |
+
+Smaller runs during development showed 3% (gg+) and 2% (ggg) excesses at about
+3σ; more realisations showed both were noise. The amplitude does not change
+with the number of triangles (500, 2000 or 8000).
+
+A fast version is `test_planted_triangles_known_answer` in
+`tests/test_box_measure_3pcf.py` (L = 60, 1000 triangles, 1 s). Its tolerances
+come from 40 seeds: |A − 1| < 0.25 (ggg) and < 0.2 (gg+), with the wrong
+conventions at least 0.54 and 0.38 away.
+
+### Radial-alignment example (stage `radial`)
+
+This is a qualitative example, not a test. It measures Γ_n of the
+radial-alignment mock (n̄ = 3×10⁻³, L = 205, subset shapes), with 27 jackknife
+sub-boxes for the errors. Satellites point at their central, and the other
+satellites sit around the same central, so the bisector of a satellite's two
+legs usually lies near the radial direction. Re Γ₀ should therefore be
+positive (radial positive) at satellite scales.
+
+On the diagonal r₁ = r₂ it is positive at 2.4, 11.5, 22.5, 22.7 and 7.8σ
+from 0.3 to 4 cMpc/h, and consistent with zero beyond. The imaginary
+(parity-odd) part is consistent with zero everywhere: rms z 0.88, and no entry
+has |z| > 3.

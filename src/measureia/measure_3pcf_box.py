@@ -133,7 +133,7 @@ class Measure3PCFBox(MeasureIABase, ReadData):
 								   "_n": ns, "_r": r}
 			elif group == "3pcf/ggg":
 				K = threept_analytic.rdd_kernel_table(self.r_bins, threept_analytic.rdd_s_grid(self.r_bins),
-													  int(opts["n_max"]))
+													  int(opts["n_max"]), num_nodes=getattr(self, "num_nodes", 1))
 				RDD = threept_analytic.rdd_from_histogram(grids.RDD_H, K, nbar)
 				DDR, DRD, Q = threept_analytic.random_terms_ggg(grids.DD, self.r_bins, pi_max, nbar, W_D)
 				stat = threept_analytic.estimator_ggg(grids.DDD, RDD, DDR, DRD, Q, ns)

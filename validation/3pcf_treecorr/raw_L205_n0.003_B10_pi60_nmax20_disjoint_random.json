@@ -1,0 +1,24 @@
+{
+ "L": 205.0,
+ "nbar": 0.003,
+ "N": 14315,
+ "N_shape": 11471,
+ "binning": "B10",
+ "pi_max": 60.0,
+ "n_max": 20,
+ "shapes": "disjoint",
+ "weights": "random",
+ "dropped_edge_ties": [
+  45,
+  17
+ ],
+ "seconds_measureia": 4.9879209995269775,
+ "seconds_treecorr": {
+  "gg+": 0.5986080169677734
+ },
+ "gplus": {
+  "max_rel_overall": 1.988844349315406e-07,
+  "max_rel_per_mode": 4.847502587730064e-06,
+  "max_abs_tc": 650421.8171876464
+ }
+}

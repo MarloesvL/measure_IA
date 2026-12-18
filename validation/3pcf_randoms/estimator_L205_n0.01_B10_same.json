@@ -1,0 +1,32 @@
+{
+ "L": 205.0,
+ "nbar": 0.01,
+ "binning": "B10",
+ "pi_max": 20.0,
+ "n_max": 20,
+ "shapes": "same",
+ "f_rand": 10,
+ "n_cat": 6,
+ "seconds": 692.2240891456604,
+ "gplus": {
+  "n_entries": 8200,
+  "n_cat": 6,
+  "ks_D_signflip_p": 0.8709677419354839,
+  "signflip_patterns": 31,
+  "ks_D": 0.009771524277807059,
+  "ks_D_control_median": 0.0075426937779406455,
+  "ks_D_control_99": 0.011071336375560965,
+  "median_abs_z": 0.7371268021242394,
+  "median_abs_z_expected": 0.7266868438004227,
+  "frac_abs_z_gt_3": 0.027560975609756098,
+  "frac_abs_z_gt_3_expected": 0.030099247897462576,
+  "max_abs_z": 8.69149781989589,
+  "rms_z": 1.2755721439589798,
+  "control_max_abs_z_median": 10.373844007214476,
+  "control_max_abs_z_99": 11.143699059961236,
+  "control_rms_z": 1.282501571383439,
+  "rms_resid_over_rms_stat": 0.06834245205302564,
+  "amplitude_bias": 0.0006192689438949259,
+  "amplitude_bias_err": 0.0024076588630387655
+ }
+}

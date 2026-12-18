@@ -1,6 +1,6 @@
 # Projected three-point correlations (position–position–shape) for periodic boxes: plan
 
-Status: **December 2026; M0, M1, M2 and M3a done; D1–D12 decided, D13 open.** Branch `feature/threept`
+Status: **December 2026; M0–M3b done, M4 done (V26: the authors run it themselves, M4-8); D1–D12 decided, D13 open.** Branch `feature/threept`
 (off `dev`). The prototype is on `feature/threept-prototype`.
 Background: the prototype and design notes in `prototypes/threept/` (method, timings, the case for
 box-only). This plan turns them into milestones and lists the decisions that are still open (§6).
@@ -73,7 +73,8 @@ estimator"). Expanded:
     Γ_ggI = (SDD − SDR − SRD + SRR) / RRR
 
 V26 says the random terms are there to subtract the disconnected contributions (Schneider & Watts
-2005; Philcox et al. 2021a), but it does not write out the subtraction. That S D̃ D̃ is the
+2005; Philcox et al. 2021a = Philcox, Hou & Slepian 2021, arXiv:2108.01670, "PHS21" in
+`plans/3PCF_M0_DERIVATION.md`), but it does not write out the subtraction. That S D̃ D̃ is the
 connected part follows from D̃ and the density-weighted shape field both having zero mean: the third
 moment of zero-mean fields is the connected third cumulant. (This is our argument, not V26's.)
 
@@ -86,7 +87,8 @@ V_cyl(r) = π(r_hi² − r_lo²) · 2Π_max: only the monopole survives. In the 
 - **SDR** (random on leg 2) survives only at **n = −1**. It equals n̄ V_cyl(r₂) SD(r₁).
 - **SRR** is zero (it would need n = +1 and n = −1 at once).
 - **RRR** has only n = 0: W_S n̄² V_cyl(r₁) V_cyl(r₂). Dividing by it therefore acts multipole by
-  multipole (on a lightcone it would mix multipoles).
+  multipole (on a lightcone it would mix multipoles: the coupling matrix of P24 Eqs. 35–37, and of
+  PHS21 Eqs. 13–14 for the 4PCF, whose box limit is PHS21 Eq. 15).
 
 Σ_i ε_i W_{−2}(i, r) is the two-point shape–density sum, the numerator of w_g+ in one Π slab. So the
 connected 3PCF is the raw multipoles with a two-point correction at n = ±1, and the existing pair
@@ -135,8 +137,15 @@ then checks every term above against an explicit random catalogue. The analogous
 | 1 ✅ | Kernel: W_m accumulation, G_n and DDD_n with self-terms, brute-force triplet reference | multipole == brute triplets to ~1e-13 on hand-built and random cases; bit-identity matrix green. **Done:** `src/measureia/triplet_kernel.py` (new; no existing file changed), `tests/test_triplet_kernel.py` + `tests/triplet_reference.py` (35 tests: sign locked, equal to TreeCorr GNN multipoles); 19 s single-core for gg+ at TNG300 density (86k, Π_max 20, n_max 20, 10 bins). `both` runs two neighbour searches (39 s); sharing one when the samples coincide is an M2 option |
 | 2 ✅ | Full-sample method: options validation, reduction (raw sums, analytic random terms, estimator), writer, brute / tree / mp | mp == tree == brute; output layout tests. **Done:** `MeasureIABox.measure_3pcf` (`measure_3pcf_box.py`), the analytic terms and the RDD kernel table in `threept_analytic.py`, kernel options `vertex_range`, `rdd_s_grid` and the shared search; `tests/test_box_measure_3pcf.py` (28: brute-force reductions, random terms against explicit randoms, gg+ and ggg nulls, backends, θ bins, responsivity, masks, validation) + 8 kernel tests. Timing at TNG300 density (86k, Π_max 20, n_max 20, 10 bins): `both` 68 s single-core (gg+ and ggg 20 s with the shared search, RDD pair histogram ~30 s, kernel table 18 s, cached per bins and n_max), 15 s on 4 workers with the table cached |
 | 3a ✅ | Jackknife: union deletion, no edge correction (D7) | realisation k == full measurement without sub-box k; brute == tree == mp. **Done:** `measure_3pcf(num_jk=x^3, n_cov=2)`. The kernel accumulates, in the same pass, what each deleted sub-box removes (a vertex's whole contribution goes to its own box; the triplets with a leg in another box b go to b, as f[W^b W + (W − W^b) W^b] − f S^b); the RDD pair histogram likewise. Each realisation uses its own R, weight sums and volume V(1 − 1/N). Writes every realisation with all its terms, the mean, the std (complex: std Re + i std Im), and the covariance of [Re, Im] for |n| ≤ n_cov. Tests: realisation k == the catalogue without sub-box k (kernel: exact; method: raw sums exact, analytic terms rescaled to V(1 − 1/N)), combination, backends, per-realisation R (+7 method, +5 kernel). Timing at TNG300 density, `both`, n_max 20: N_jk 64 adds ~20 s to the ~50 s run (39 MB output); 24 s on 4 workers |
-| 3b | **Validation of every analytic random term at realistic densities** (§7a): explicit randoms, null tests, convergence and accuracy of the RDD kernel, limits of validity, timing | every criterion of §7a met; results in `validation/` with a reproducible script and reference outputs |
-| 4 | Validation against external codes and toy catalogues: TreeCorr (padded periodic images), possibly Orpheus, radial-alignment mocks (§7) | agreement at the level set in §7 |
+| 3b ✅ | **Validation of every analytic random term at realistic densities** (§7a): explicit randoms, null tests, convergence and accuracy of the RDD kernel, limits of validity, timing | every criterion of §7a met; results in `validation/` with a reproducible script and reference outputs. **Done:** `validation/run_3pcf_randoms.py` + `threept_randoms_lib.py`, outputs in `validation/3pcf_randoms/`, write-up in `validation/README.md`. The RDD table is now kink-aware and normalised (see "At M3b"). Every random term, the full estimators and the null tests are consistent with explicit randoms; RDD's amplitude bias is ≤ 8×10⁻⁴. The jackknife std is right on average (median 0.96–0.99), but the mean of the realisations is biased (no edge correction), so the docs must say to use the full-sample ζ |
+| 4 (nearly done) | Validation against external codes and toy catalogues: TreeCorr (padded periodic images), possibly Orpheus, radial-alignment mocks (§7) | agreement at the level set in §7. **So far** (`plans/3PCF_M4_DESIGN.md`):
+- TreeCorr raw multipoles ≤ 2×10⁻⁷, with a reference file and test class.
+- TreeCorr explicit RDD consistent.
+- Orpheus raw SDD and DDD to machine precision; Orpheus random terms consistent.
+- Planted triangles: amplitude 1 within 1%, wrong conventions rejected; fast test added.
+- θ output tested against brute-force θ bins.
+
+Timing done: raw counting is 2–7× slower per core than TreeCorr; the full measurement takes 8–14 s on 10 cores at n_max 20. Radial example done. V26: no reproduction here (M4-8); the convention mapping goes into the M5 docs |
 | 5 | Docs: estimator definitions (including the derivation of the analytic terms), input / output, usage, example, CHANGELOG; the jackknife caveat (no edge correction) | strict docs build |
 
 ## 6. Open decisions
@@ -179,6 +188,18 @@ At M3a:
 - **Jackknife covariance: only for the modes |n| ≤ `n_cov`** (default 2), as the covariance of
   [Re X, Im X]; mean and std for every mode. Others can be built from the stored realisations.
 - **Each realisation stores the statistic and all its raw terms** (as D6).
+
+At M3b:
+
+- **The RDD s grid holds every kernel kink** (|x ± y| for all bin edges x, y, and 0). It has 16
+  equal steps between consecutive kinks plus a 2% log grid. Quadrature is (24 + n_max/4) ×
+  (64 + 2 n_max) nodes. The kernel table is built with the worker pool when `num_nodes > 1`. The
+  old 1% log grid missed a narrow bin next to a wide one, by up to 3e-3 of RDD.
+- **The kernel table is normalised** so that it is exact for an unclustered pair distribution:
+  Σ h K₀ = A_a A_b and Σ h K_{n>0} = 0, in the histogram's own weights h. The grid's remaining
+  interpolation error (~1e-4 of RDD, so ~1e-4 in ζ) gave up to 4.4σ per realisation in the ggg
+  null; the normalisation leaves ≤ 0.004σ at no cost. A finer grid instead was not taken (2× finer
+  + normalisation: 0.001σ for twice the table time).
 
 Still open: D13.
 

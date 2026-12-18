@@ -1,0 +1,52 @@
+{
+ "N_jk": 64,
+ "cubic_coefficient_gplus_rel": 4.781156825427884e-15,
+ "gg+": {
+  "median_std_ratio_real": 0.9912953029108318,
+  "range_std_ratio_real": [
+   0.8844142417971291,
+   1.217608666528648
+  ],
+  "noise_floor_std_ratio_explicit": [
+   0.9442029728003263,
+   1.056923378833585
+  ],
+  "median_abs_mean_bias_over_std": 0.09620003193049023,
+  "max_abs_mean_bias_over_std": 1.1520039606776298,
+  "max_bias_at_n_r1_r2": [
+   -1,
+   3,
+   0
+  ],
+  "statistic_over_std_at_max": 6.425950494075219,
+  "frac_abs_bias_gt_1_std": 0.0022222222222222222,
+  "noise_floor_abs_bias_over_std": [
+   0.0626371515655389,
+   0.3405182294686248
+  ]
+ },
+ "ggg": {
+  "median_std_ratio_real": 0.9796090875568748,
+  "range_std_ratio_real": [
+   0.815633231575067,
+   1.1890293125695635
+  ],
+  "noise_floor_std_ratio_explicit": [
+   0.9234996072941722,
+   1.0721596263960063
+  ],
+  "median_abs_mean_bias_over_std": 0.12348569654978023,
+  "max_abs_mean_bias_over_std": 4.204325569992743,
+  "max_bias_at_n_r1_r2": [
+   0,
+   9,
+   9
+  ],
+  "statistic_over_std_at_max": 4.833936164919103,
+  "frac_abs_bias_gt_1_std": 0.014444444444444444,
+  "noise_floor_abs_bias_over_std": [
+   0.06777515627281647,
+   0.37528749459105043
+  ]
+ }
+}

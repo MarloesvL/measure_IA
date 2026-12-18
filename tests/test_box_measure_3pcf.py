@@ -362,6 +362,62 @@ def test_multipoles_to_theta():
 	np.testing.assert_allclose(ta.multipoles_to_theta(mono, ns, 7)[1], 2.5)
 
 
+def _theta_histogram(pos_v, pos_l, w_l, w_v, r_bins, n_bins, axis=None, e=None):
+	"""Exact triplet sums per (r1, r2, theta bin) on [0, 2 pi): the brute-force reference's values
+	(``triplet_reference``), binned in theta instead of projected on modes."""
+	H = np.zeros((len(r_bins) - 1, len(r_bins) - 1, n_bins), dtype=complex)
+	for i in range(len(pos_v)):
+		idx, rb, phi = ref._legs_of(pos_v[i], pos_l, L=L, r_bins=r_bins, pi_max=PI_MAX, los=2, not_los=[0, 1])
+		for a in range(len(idx)):
+			for b in range(len(idx)):
+				if a == b:
+					continue
+				val = w_v[i] * w_l[idx[a]] * w_l[idx[b]]
+				if axis is not None:
+					zeta, beta = 0.5 * (phi[a] + phi[b]), np.arctan2(axis[i, 1], axis[i, 0])
+					val = val * e[i] * np.exp(-2j * (zeta - beta))
+				k = int(np.floor(np.mod(phi[b] - phi[a], 2 * np.pi) / (2 * np.pi / n_bins))) % n_bins
+				H[rb[a], rb[b], k] += val
+	return H
+
+
+def test_theta_bins_converge_to_binned_triplets():
+	"""The theta output (bin average of the truncated sum_n X_n e^{i n theta}) tends, as n_max
+	grows, to (2 pi / bin width) x the exact triplet sum in the bin: same theta convention, bin
+	edges and normalisation. Checked on the raw DDD and SDD (the conversion is linear; for the
+	statistic, RRR(theta) = RRR_0 / 2 pi turns the same factor into the binned estimator)."""
+	from measureia.pair_kernel import SampleSet
+	from measureia.triplet_kernel import accumulate_triplets
+	rng = np.random.default_rng(SEED + 31)
+	pos = _clustered(250, rng)
+	w = rng.uniform(0.5, 1.5, len(pos))
+	eps = 0.3 * np.exp(1j * rng.uniform(0, 2 * np.pi, len(pos)))
+	beta = 0.5 * np.angle(eps)
+	axis, e = np.column_stack([np.cos(beta), np.sin(beta)]), np.abs(eps)
+	rb = np.geomspace(0.5, 5.0, 3)
+	nth = 6
+	H_ggg = _theta_histogram(pos, pos, w, w, rb, nth)
+	H_gp = _theta_histogram(pos, pos, w, w, rb, nth, axis=axis, e=e)
+	ss = SampleSet(pos=pos, pos_shape=pos, weight=w, weight_shape=w, axis_direction=axis, e=e, LOS_ind=2,
+				   not_LOS=np.array([0, 1]))
+	err, err_mirror, err_shift = {}, {}, {}
+	for n_max in (10, 640):
+		g = accumulate_triplets(ss, r_bins=rb, pi_max=PI_MAX, n_max=n_max, boxsize=L, stats="both")
+		ns = np.arange(-n_max, n_max + 1)
+		for name, X, H in (("ggg", g.DDD, H_ggg), ("gg+", g.SDD, H_gp)):
+			out = ta.multipoles_to_theta(X, ns, nth)[1]
+			ref_ = nth * H                                    # 2 pi / bin width
+			err[name, n_max] = np.abs(out - ref_).max() / np.abs(ref_).max()
+			err_mirror[name, n_max] = np.abs(out[..., ::-1] - ref_).max() / np.abs(ref_).max()
+			err_shift[name, n_max] = np.abs(np.roll(out, 1, -1) - ref_).max() / np.abs(ref_).max()
+	for name in ("ggg", "gg+"):
+		# slow (Gibbs-like) convergence for point masses near bin edges: ggg 6e-3 -> 1e-3, gg+ 6e-2 -> 2e-2
+		assert err[name, 640] < 0.03 and err[name, 640] < err[name, 10]
+		assert err_shift[name, 640] > 0.3                  # bins offset by one: clearly wrong
+	# theta -> -theta: clearly wrong for gg+; DDD is nearly symmetric (DDD(r1, r2, theta) = DDD(r2, r1, -theta))
+	assert err_mirror["gg+", 640] > 0.3
+
+
 def test_theta_output(tmp_path):
 	rng = np.random.default_rng(SEED + 9)
 	out = _measure(_catalogue(rng, 300), tmp_path / "t.hdf5", "both", n_max=4, num_bins_theta=8)
@@ -372,15 +428,32 @@ def test_theta_output(tmp_path):
 
 
 def test_kernel_table_normalisation_and_symmetry():
-	"""int K_0^{ab}(s) d^2 s = A_a A_b, int K_{n>0} d^2s = 0, and K^{ab} = K^{ba}."""
+	"""int K_0^{ab}(s) d^2 s = A_a A_b, int K_{n>0} d^2s = 0, and K^{ab} = K^{ba}: to the
+	quadrature's accuracy for the raw table, and exactly in the histogram's own weights for the
+	normalised one (the default)."""
 	rb = np.geomspace(0.5, 8, 4)
 	grid = ta.rdd_s_grid(rb)
-	K = ta.rdd_kernel_table(rb, grid, 3)
 	A = np.pi * np.diff(rb ** 2)
-	integ = np.trapezoid(K * 2 * np.pi * grid, grid, axis=-1)
-	np.testing.assert_allclose(integ[0], np.outer(A, A), rtol=5e-3)
-	assert np.abs(integ[1:]).max() < 1e-4 * np.outer(A, A).max()
+	AA = np.outer(A, A)
+	raw = ta.rdd_kernel_table(rb, grid, 3, normalise=False)
+	integ = np.trapezoid(raw * 2 * np.pi * grid, grid, axis=-1)
+	np.testing.assert_allclose(integ[0], AA, rtol=5e-3)
+	assert np.abs(integ[1:]).max() < 1e-4 * AA.max()
+	K = ta.rdd_kernel_table(rb, grid, 3)
+	h = ta.rdd_histogram_weights(grid)
+	np.testing.assert_allclose(np.einsum("nabs,s->nab", K, h)[0], AA, rtol=1e-12)
+	assert np.abs(np.einsum("nabs,s->nab", K, h)[1:]).max() < 1e-12 * AA.max()
+	assert np.abs(K - raw).max() < 1e-2 * np.abs(raw).max()          # a small correction
 	np.testing.assert_array_equal(K, K.transpose(0, 2, 1, 3))
+	assert ta.rdd_kernel_table(rb, grid, 3) is K                     # cached, separately from the raw table
+
+
+def test_histogram_weights_are_the_uniform_histogram():
+	"""sum_i h_i f(s_i) integrates the linear interpolant of f over d^2 s: exact for f = 1 and f = s."""
+	g = ta.rdd_s_grid(np.geomspace(0.3, 6.0, 5))
+	h = ta.rdd_histogram_weights(g)
+	np.testing.assert_allclose(h.sum(), np.pi * g[-1] ** 2, rtol=1e-13)
+	np.testing.assert_allclose(h @ g, 2 * np.pi * g[-1] ** 3 / 3, rtol=1e-13)
 
 
 def test_responsivity(tmp_path):
@@ -583,3 +656,138 @@ def test_jackknife_responsivity_per_realisation(tmp_path):
 		R_k = np.sum(ws[keep] * (1 - e[keep] ** 2 / 2)) / np.sum(ws[keep])
 		np.testing.assert_allclose(on[f"3pcf/gg_plus/d_jk8/d_{k}_SDD"] * 2 * R_k,
 								   off[f"3pcf/gg_plus/d_jk8/d_{k}_SDD"], rtol=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# 8. RDD s grid and kernel table (M3b)
+# ---------------------------------------------------------------------------
+
+def test_s_grid_holds_every_kink():
+	rb = np.geomspace(0.1, 20.0, 11)
+	grid = ta.rdd_s_grid(rb)
+	e = np.concatenate([rb, [0.0]])
+	kinks = np.abs(np.concatenate([e[:, None] + e[None, :], e[:, None] - e[None, :]]).ravel())
+	kinks = np.unique(kinks[kinks <= 2 * rb[-1]])
+	dist = np.abs(grid[None, :] - kinks[:, None]).min(1)
+	assert dist.max() < 1e-9 * 2 * rb[-1]
+	assert grid[0] == 0 and grid[-1] == 2 * rb[-1] and np.all(np.diff(grid) > 0)
+
+
+def test_parallel_kernel_table_equals_serial():
+	rb = np.geomspace(0.5, 8.0, 4)
+	grid = ta.rdd_s_grid(rb)
+	serial = ta._rdd_kernel_table(rb, grid, 3)
+	parallel = ta._rdd_kernel_table(rb, grid, 3, num_nodes=2)
+	np.testing.assert_array_equal(serial, parallel)
+
+
+def test_rdd_grid_converged_for_thin_and_wide_bins():
+	"""A thin bin next to a wide one (the case a plain log grid misses): the default grid agrees with a
+	4x finer one to ~1e-4 of the entry's RDD_0, every mode; with the normalised table (the default)
+	the change in zeta = RDD / Q is several times smaller again."""
+	from measureia.pair_kernel import SampleSet
+	from measureia.triplet_kernel import accumulate_triplets
+	rng = np.random.default_rng(SEED + 30)
+	pos = _clustered(3000, rng)
+	ss = SampleSet(pos=pos, pos_shape=pos, weight=np.ones(len(pos)), weight_shape=np.ones(len(pos)),
+				   axis_direction=None, e=None, LOS_ind=2, not_LOS=np.array([0, 1]))
+	rb = np.array([0.1, 0.15, 1.0, 10.0, 14.0])
+	n_max = 4
+
+	def rdd(grid, normalise):
+		H = accumulate_triplets(ss, r_bins=rb, pi_max=PI_MAX, n_max=0, boxsize=L, stats="ggg", rdd_s_grid=grid).RDD_H
+		return ta.rdd_from_histogram(H, ta._rdd_kernel_table(rb, grid, n_max, normalise=normalise), len(pos) / L ** 3)
+
+	fine_grid = ta.rdd_s_grid(rb, rel_step=ta.RDD_S_REL_STEP / 4, n_sub=4 * ta.RDD_S_KINK_STEPS)
+	err = {}
+	for norm in (False, True):
+		default, fine = rdd(ta.rdd_s_grid(rb), norm), rdd(fine_grid, norm)
+		den = np.abs(fine[n_max].real)
+		ok = den > 0
+		assert np.max(np.abs(default - fine)[:, ok] / den[ok]) < 5e-4
+		err[norm] = np.max(np.abs(default - fine)[:, ok] / den[ok])
+	assert err[True] < 0.3 * err[False]
+
+
+# ---------------------------------------------------------------------------
+# 9. Planted triangles: a known answer end to end (M4; validation/run_3pcf_toys.py at full size)
+# ---------------------------------------------------------------------------
+
+def _planted(rng, n_bg, n_t, r1, r2, theta0, e0, delta):
+	"""Uniform background (random shapes) plus n_t planted triangles: vertex v (a shape at angle delta
+	from the bisector of its two legs), legs a, b at r1, r2 with phi_b - phi_a = theta0."""
+	bg = rng.uniform(0, L, (n_bg, 3))
+	v = rng.uniform(0, L, (n_t, 3))
+	al = rng.uniform(0, 2 * np.pi, n_t)
+	dz = rng.uniform(-PI_MAX / 4, PI_MAX / 4, (n_t, 2))
+	a = (v + np.column_stack([r1 * np.cos(al), r1 * np.sin(al), dz[:, 0]])) % L
+	b = (v + np.column_stack([r2 * np.cos(al + theta0), r2 * np.sin(al + theta0), dz[:, 1]])) % L
+	e = np.concatenate([rng.uniform(0.05, 0.6, n_bg), np.full(n_t, e0)])
+	beta = np.concatenate([rng.uniform(0, np.pi, n_bg), al + theta0 / 2 + delta])
+	cat = {"Position": np.vstack([bg, v, a, b]), "Position_shape_sample": np.vstack([bg, v]),
+		   "Axis_Direction": np.column_stack([np.cos(beta), np.sin(beta)]), "q": np.sqrt((1 - e) / (1 + e)), "LOS": 2}
+	return cat, (v, a, b), e
+
+
+def test_planted_triangles_known_answer(tmp_path):
+	"""Planted triangles give a known connected signal, computed here from the geometry and the stated
+	convention alone. Everything else is uncorrelated with the triangles. In expectation:
+	- ggg: Z_n / Q, the triplets inside each triangle (every vertex, ordered legs);
+	- gg+: N_t e0 e^{2i delta} e^{-i n theta0} at (r1, r2), and e^{+i n theta0} at (r2, r1),
+	  divided by 2R RRR_0 (e_+ - i e_x = e e^{2i(beta - zeta)}, radial positive).
+
+	This checks end to end the sign of theta, the e_+ - i e_x convention, 2R, Q, RRR_0, the
+	connected subtraction (DDR, DRD, RDD) and the random legs (SRD, SDR). The fitted amplitude must
+	be 1 within noise, and wrong conventions must be far from 1."""
+	rng = np.random.default_rng(SEED + 41)
+	rb = np.geomspace(SEP[0], SEP[1], NR + 1)
+	i1, i2 = 1, 2
+	c = np.sqrt(rb[:-1] * rb[1:])
+	theta0, e0, delta, n_max = 2.2, 0.4, 0.3, 4
+	cat, (v, a, b), e = _planted(rng, 1000, 1000, c[i1], c[i2], theta0, e0, delta)
+	out = _measure(cat, tmp_path / "p.hdf5", "both", n_max=n_max)
+	ns = np.arange(-n_max, n_max + 1)
+	W_D, W_S = len(cat["Position"]), len(cat["Position_shape_sample"])
+	nbar = W_D / L ** 3
+	V = np.pi * np.diff(rb ** 2) * 2 * PI_MAX
+	twoR = 2 * np.mean(1 - e ** 2 / 2)
+	# ggg: brute force over the three points of each triangle
+	Z = np.zeros((len(ns), NR, NR), dtype=complex)
+	P = (v, a, b)
+	for iv in range(3):
+		j, k = [x for x in range(3) if x != iv]
+		legs = []
+		for jj in (j, k):
+			s = P[jj] - P[iv]
+			s -= L * np.round(s / L)
+			rp = np.hypot(s[:, 0], s[:, 1])
+			ok = (rp >= rb[0]) & (rp < rb[-1]) & (np.abs(s[:, 2]) < PI_MAX)
+			legs.append((np.clip(np.searchsorted(rb, rp, side="right") - 1, 0, NR - 1), np.arctan2(s[:, 1], s[:, 0]), ok))
+		for (bj, pj, oj), (bk, pk, ok_) in ((legs[0], legs[1]), (legs[1], legs[0])):
+			m = oj & ok_
+			for t in np.flatnonzero(m):
+				Z[:, bj[t], bk[t]] += np.exp(-1j * ns * (pk[t] - pj[t]))
+	E_ggg = Z / (W_D * nbar ** 2 * np.outer(V, V))[None]
+	S = np.zeros((len(ns), NR, NR), dtype=complex)
+	amp = len(v) * e0 * np.exp(2j * delta)
+	S[:, i1, i2] += amp * np.exp(-1j * ns * theta0)
+	S[:, i2, i1] += amp * np.exp(+1j * ns * theta0)
+	E_gp = S / (twoR * W_S * nbar ** 2 * np.outer(V, V))[None]
+
+	def amplitude(E, X):
+		m = np.abs(E) > 0
+		return np.vdot(E[m], X[m]) / np.vdot(E[m], E[m])
+
+	A_ggg = amplitude(E_ggg, out["3pcf/ggg/d"])
+	A_gp = amplitude(E_gp, out["3pcf/gg_plus/d"])
+	# Over 40 seeds |A - 1| reached 0.30 (ggg) and 0.17 (gg+): the triangles are dense in this small
+	# box, so their mutual triplets dominate the noise. Wrong conventions sit at least 0.54 and 0.38
+	# away. The full-size run (validation/run_3pcf_toys.py) pins A to about 1%.
+	assert abs(A_ggg - 1) < 0.25, A_ggg
+	assert abs(A_gp - 1) < 0.2, A_gp
+	# wrong conventions are rejected
+	assert abs(amplitude(np.conj(E_ggg), out["3pcf/ggg/d"]) - 1) > 0.5          # theta reversed
+	for wrong in (np.conj(E_gp), E_gp[::-1], E_gp * twoR):                     # conjugate, theta reversed, no 2R
+		assert abs(amplitude(wrong, out["3pcf/gg_plus/d"]) - 1) > 0.3
+	S_x = S * np.exp(-4j * delta)                                              # e_+ + i e_x
+	assert abs(amplitude(S_x / (twoR * W_S * nbar ** 2 * np.outer(V, V))[None], out["3pcf/gg_plus/d"]) - 1) > 0.3

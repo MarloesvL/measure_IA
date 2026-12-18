@@ -38,6 +38,11 @@ implementations, for both the box and the lightcone.
 | Box 3D $ED$, $EE$, $\xi_{gg}(r)$ | halotools | `ed_3d`, `ee_3d` (weighted and not), `tpcf` | machine precision ($\le6\times10^{-14}$) |
 | Box 3D, known answers | — (toy catalogues) | $ED$, $EE$, $\xi_{EE}$; isotropic null with jackknife errors | within the pair noise ($4\sigma$) |
 | Box 3D jackknife edge correction ($S_{ED}R_k$) | explicit random catalogue through MeasureIA | every realisation and bin | within the randoms' shot noise ($\le1.6\sigma$) |
+| Box 3PCF raw multipoles ($gg+$, $ggg$) | treecorr (GNN, NNN `LogMultipole`) | $SDD_n$, $DDD_n$, every $n$ | $\le2\times10^{-7}$ overall, $\le4\times10^{-5}$ per mode⁵ |
+| Box 3PCF raw multipoles | Orpheus | $SDD_n$ (3D box), $DDD_n$ (flat slab) | machine precision ($\le3\times10^{-14}$) |
+| Box 3PCF analytic random terms | explicit random catalogues (own engine; Orpheus; treecorr for $RDD$) | every random term, full $\Gamma_n$ and $\zeta_n$, null tests | within the randoms' noise; amplitude $\le0.1\%$ ($RDD$), $\le0.6\%$ ($\Gamma_n$, $2\sigma$) |
+| Box 3PCF, known answers | — (planted triangles) | $\Gamma_n$, $\zeta_n$, with the sign, $\theta$ and $2\mathcal{R}$ conventions | amplitude 1 within 1% (0.987–1.005, $\pm$0.004–0.008) |
+| Box 3PCF jackknife | explicit random catalogue | $\sigma_\mathrm{jk}$ | median ratio 0.96–0.99; the mean of the realisations is biased⁶ |
 
 ¹ Agreement is exact up to floating point / the external code's output precision, once the responsivity
 $2\mathcal{R}$ factor is accounted for (MeasureIA divides $S_+$ terms by $2\mathcal{R}$; halotools and corr_pc do
@@ -58,6 +63,18 @@ randoms (bounded window), plus the box/lightcone estimator and responsivity diff
 catalogue with the sub-box removed and analytic $RR$ over the reduced volume, which is the uncorrected
 estimator (corr_pc's box jackknife works the same way). The edge correction, on by default, is validated
 separately (row below and [Estimator definitions](estimator_definitions.md#box-jackknife-edge-correction)).
+
+⁵ treecorr has no periodic box with a line-of-sight window. The box is placed far away on the sky,
+with periodic images padded in, and `metric='Rperp'` with `min_rpar`/`max_rpar` reproduces the
+per-leg $\Pi$ cut. Galaxies in pairs within $10^{-5}$ of a bin edge are dropped, because the sky
+placement moves separations by about $10^{-6}$. Use treecorr $\ge$ 5.1.4: in 5.1.3 `Periodic` with
+`LogMultipole` was wrong for $n\neq0$. The $\theta$-binned output (`num_bins_theta`) averages the
+multipole series over each bin; treecorr's `toSAS()` reads it at the bin centre over $[0,\pi]$.
+The two agree only with about $2n_\mathrm{max}$ bins over $2\pi$.
+
+⁶ The 3PCF jackknife has no edge correction. Its errors are right on average, but the mean of the
+realisations is biased (up to $4\sigma_\mathrm{jk}$ at $N_\mathrm{jk}=64$ in the largest $ggg$ bins).
+Use the full-sample measurement as the estimate.
 
 The lightcone comparisons also confirm the **`e1`/`e2` shear convention** and chirality documented on the
 [Conventions](conventions.md) page (treecorr needs only the standard IA flip $g \to -g$). For shape-shape

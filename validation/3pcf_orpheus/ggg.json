@@ -1,0 +1,23 @@
+{
+ "L": 205.0,
+ "nbar": 0.01,
+ "slab": 15.0,
+ "xy_max": 165.0,
+ "N": 4024,
+ "dropped_edge_ties": 17,
+ "n_max": 20,
+ "orpheus_shape": [
+  21,
+  10,
+  10
+ ],
+ "mapping": "same",
+ "DDD": {
+  "max_rel_overall": 1.1428001141661948e-16,
+  "max_rel_per_mode": 2.255143686733131e-15,
+  "max_abs_tc": 48896875.12649505
+ },
+ "seconds_measureia": 17.223823070526123,
+ "seconds_orpheus": 0.013431072235107422,
+ "threads": 4
+}

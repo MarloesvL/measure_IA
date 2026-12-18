@@ -1,0 +1,30 @@
+{
+ "L": 205.0,
+ "nbar": 0.003,
+ "N": 25828,
+ "N_shape": 22957,
+ "binning": "B10",
+ "pi_max": 20.0,
+ "n_max": 100,
+ "shapes": "subset",
+ "weights": "random",
+ "dropped_edge_ties": [
+  20,
+  19
+ ],
+ "seconds_measureia": 418.6633138656616,
+ "seconds_treecorr": {
+  "gg+": 3.1897058486938477,
+  "ggg": 2.2846527099609375
+ },
+ "gplus": {
+  "max_rel_overall": 8.984065500713871e-08,
+  "max_rel_per_mode": 2.115188679788014e-05,
+  "max_abs_tc": 1161205.5680652726
+ },
+ "ggg": {
+  "max_rel_overall": 9.886375947966355e-10,
+  "max_rel_per_mode": 3.536383416197322e-05,
+  "max_abs_tc": 270375970.19713694
+ }
+}

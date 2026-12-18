@@ -107,19 +107,38 @@ def estimator_ggg(DDD, RDD, DDR, DRD, Q, ns):
 
 # ------------------------------------------------------------------ the RDD kernel
 
-#: Relative spacing of the logarithmic part of the default RDD ``s`` grid (M3b tunes it).
-RDD_S_REL_STEP = 0.01
+#: Relative spacing of the logarithmic part of the default RDD ``s`` grid.
+RDD_S_REL_STEP = 0.02
+#: Steps between consecutive kinks of the RDD kernel in the default ``s`` grid.
+RDD_S_KINK_STEPS = 16
 
 
-def rdd_s_grid(r_bins, rel_step=RDD_S_REL_STEP, n_inner=32):
-    """The default ``s`` grid of the RDD pair histogram: linear on ``[0, r_bins[0]]`` and
-    logarithmic, with relative step ``rel_step``, up to ``2 r_bins[-1]`` (the largest ``s`` of
-    two legs)."""
+def rdd_s_grid(r_bins, rel_step=RDD_S_REL_STEP, n_sub=RDD_S_KINK_STEPS, n_inner=16):
+    """The default ``s`` grid of the RDD pair histogram, from 0 to ``2 r_bins[-1]`` (the largest
+    ``s`` of two legs).
+
+    ``K^{ab}(s)`` is smooth except at its kinks ``s = |x - y|`` and ``s = x + y`` (``x``, ``y`` edges
+    of the two bins), where the overlap of the two annuli switches a piece on or off. Between
+    kinks it varies on the scale of their spacing, which for a narrow bin next to a wide one is the
+    narrow bin's width, far below a logarithmic step. The grid therefore holds every kink, splits
+    each interval between consecutive kinks into ``n_sub`` equal steps, and adds a logarithmic grid
+    with relative step ``rel_step`` from ``r_bins[0]`` (``n_inner`` linear steps below it), so the
+    linear interpolation the pair histogram implies is accurate everywhere. What that interpolation
+    still misses (~1e-4 of RDD_0, which lands on zeta unchanged) is almost all in the unclustered part
+    of the pair distribution, and the table's normalisation removes it (``_rdd_kernel_table``).
+    """
     r_bins = np.asarray(r_bins, dtype=float)
-    inner = np.linspace(0.0, r_bins[0], n_inner + 1)
-    n_log = int(np.ceil(np.log(2.0 * r_bins[-1] / r_bins[0]) / np.log1p(rel_step)))
-    outer = np.geomspace(r_bins[0], 2.0 * r_bins[-1], n_log + 1)
-    return np.concatenate([inner[:-1], outer])
+    s_max = 2.0 * r_bins[-1]
+    edges = np.concatenate([r_bins, [0.0]])
+    kinks = np.abs(np.concatenate([edges[:, None] + edges[None, :], edges[:, None] - edges[None, :]]).ravel())
+    kinks = np.unique(np.concatenate([[0.0, s_max], kinks[kinks <= s_max]]))
+    fine = [np.linspace(k0, k1, n_sub + 1)[:-1] for k0, k1 in zip(kinks[:-1], kinks[1:])]
+    n_log = int(np.ceil(np.log(s_max / r_bins[0]) / np.log1p(rel_step)))
+    base = [np.linspace(0.0, r_bins[0], n_inner + 1), np.geomspace(r_bins[0], s_max, n_log + 1)]
+    grid = np.unique(np.concatenate(fine + base + [[s_max]]))
+    # merge nodes closer than a tiny fraction of their spacing (floating-point duplicates of a kink)
+    keep = np.concatenate([[True], np.diff(grid) > 1e-9 * s_max])
+    return grid[keep]
 
 
 def _kernel_pair(a_lo, a_hi, b_lo, b_hi, s, n_max, xr, wr, xa, wa):
@@ -159,46 +178,104 @@ _KERNEL_CACHE = {}
 _KERNEL_CACHE_SIZE = 4
 
 
-def rdd_kernel_table(r_bins, s_grid, n_max, n_rho=48, n_alpha=None, s_chunk=16):
+def kernel_quadrature(n_max):
+    """Default Gauss-Legendre node counts ``(n_rho, n_alpha)`` for multipoles up to ``n_max``: both
+    integrands oscillate ~n times over their range (M3b: ~3e-6 relative at n_max 20 and 100)."""
+    return 24 + int(n_max) // 4, 64 + 2 * int(n_max)
+
+
+def rdd_kernel_table(r_bins, s_grid, n_max, n_rho=None, n_alpha=None, s_chunk=16, num_nodes=1, normalise=True):
     """``K[n, a, b, s]`` for n = 0..n_max on ``s_grid``; cached on its arguments (a jackknife or a
     repeated call with the same bins reuses the table). Returns a read-only array; see
-    ``_rdd_kernel_table`` for the computation."""
+    ``_rdd_kernel_table`` for the computation. ``num_nodes > 1`` computes it with the worker pool."""
+    d_rho, d_alpha = kernel_quadrature(n_max)
+    n_rho = d_rho if n_rho is None else int(n_rho)
+    n_alpha = d_alpha if n_alpha is None else int(n_alpha)
     key = (tuple(np.asarray(r_bins, dtype=float)), tuple(np.asarray(s_grid, dtype=float)), int(n_max),
-           int(n_rho), n_alpha, int(s_chunk))
+           n_rho, n_alpha, int(s_chunk), bool(normalise))
     if key not in _KERNEL_CACHE:
         if len(_KERNEL_CACHE) >= _KERNEL_CACHE_SIZE:
             _KERNEL_CACHE.pop(next(iter(_KERNEL_CACHE)))
-        K = _rdd_kernel_table(r_bins, s_grid, n_max, n_rho, n_alpha, s_chunk)
+        K = _rdd_kernel_table(r_bins, s_grid, n_max, n_rho, n_alpha, s_chunk, num_nodes, normalise)
         K.flags.writeable = False
         _KERNEL_CACHE[key] = K
     return _KERNEL_CACHE[key]
 
 
-def _rdd_kernel_table(r_bins, s_grid, n_max, n_rho=48, n_alpha=None, s_chunk=16):
+def _kernel_task(args):
+    """One block of the table: (bin a, bin b, s indices) -> K values. Top level, for the pool."""
+    ia, ib, sel, r_bins, s_grid, n_max, n_rho, n_alpha, s_chunk = args
+    xr, wr = leggauss(n_rho)
+    xa, wa = leggauss(n_alpha)
+    a_lo, a_hi, b_lo, b_hi = r_bins[ia], r_bins[ia + 1], r_bins[ib], r_bins[ib + 1]
+    out = np.empty((n_max + 1, len(sel)))
+    for c in range(0, len(sel), s_chunk):
+        out[:, c:c + s_chunk] = _kernel_pair(a_lo, a_hi, b_lo, b_hi, s_grid[sel[c:c + s_chunk]], n_max,
+                                             xr, wr, xa, wa)
+    return ia, ib, sel, out
+
+
+def _rdd_kernel_table(r_bins, s_grid, n_max, n_rho=None, n_alpha=None, s_chunk=16, num_nodes=1, normalise=True):
     """``K[n, a, b, s]`` for n = 0..n_max on ``s_grid`` (``K_{-n} = K_n``, ``K^{ab} = K^{ba}``).
 
-    ``n_alpha`` defaults to ``64 + 4 n_max`` (the arc integrand oscillates n times). Zero outside
-    the support ``max(0, b_lo - a_hi, a_lo - b_hi) <= s <= a_hi + b_hi``.
+    Node counts default to ``kernel_quadrature(n_max)``. Zero outside the support
+    ``max(0, b_lo - a_hi, a_lo - b_hi) <= s <= a_hi + b_hi``. The work is split into blocks of
+    (bin pair, s nodes), run with ``num_nodes`` workers when ``num_nodes > 1``; the blocks are
+    independent, so the table does not depend on ``num_nodes``.
+
+    With ``normalise`` (the default) the table is then made exact for an unclustered pair
+    distribution: ``sum_s h(s) K_0^{ab}(s) = A_a A_b`` and ``sum_s h(s) K_{n>0}^{ab}(s) = 0``, with
+    ``h`` the histogram's own weights for uniform pairs (``rdd_histogram_weights``). The pair
+    histogram interpolates K linearly between grid nodes, which misses ~1e-4 of RDD_0 near the
+    kinks; RDD enters zeta at order one, so that is a bias of ~1e-4 in zeta, several sigma in the
+    largest bins of a weakly clustered sample (M3b null test). Almost all of it is in the uniform
+    part of the pair distribution, which these identities fix exactly; what remains scales with the
+    clustering and is ~1e-3 of the statistical error (M3b, ``validation/README.md``).
+    ``K_0`` is rescaled per bin pair; ``K_n`` loses the multiple of ``K_0`` with the same sum.
     """
     r_bins = np.asarray(r_bins, dtype=float)
     s_grid = np.asarray(s_grid, dtype=float)
     nr = len(r_bins) - 1
-    if n_alpha is None:
-        n_alpha = 64 + 4 * int(n_max)
-    xr, wr = leggauss(n_rho)
-    xa, wa = leggauss(n_alpha)
-    K = np.zeros((n_max + 1, nr, nr, len(s_grid)))
+    d_rho, d_alpha = kernel_quadrature(n_max)
+    n_rho = d_rho if n_rho is None else int(n_rho)
+    n_alpha = d_alpha if n_alpha is None else int(n_alpha)
+    block = 8 * s_chunk
+    tasks = []
     for ia in range(nr):
         for ib in range(ia, nr):
-            a_lo, a_hi, b_lo, b_hi = r_bins[ia], r_bins[ia + 1], r_bins[ib], r_bins[ib + 1]
-            s_lo = max(0.0, b_lo - a_hi, a_lo - b_hi)
-            idx = np.flatnonzero((s_grid >= s_lo) & (s_grid <= a_hi + b_hi))
-            for c in range(0, len(idx), s_chunk):
-                sel = idx[c:c + s_chunk]
-                K[:, ia, ib, sel] = _kernel_pair(a_lo, a_hi, b_lo, b_hi, s_grid[sel], n_max,
-                                                 xr, wr, xa, wa)
-            K[:, ib, ia, :] = K[:, ia, ib, :]
+            s_lo = max(0.0, r_bins[ib] - r_bins[ia + 1], r_bins[ia] - r_bins[ib + 1])
+            idx = np.flatnonzero((s_grid >= s_lo) & (s_grid <= r_bins[ia + 1] + r_bins[ib + 1]))
+            for c in range(0, len(idx), block):
+                tasks.append((ia, ib, idx[c:c + block], r_bins, s_grid, int(n_max), n_rho, n_alpha, s_chunk))
+    if num_nodes > 1 and len(tasks) > 1:
+        from . import worker_pool
+        with worker_pool.active_pool(num_nodes) as pool:
+            results = pool.map(_kernel_task, tasks)
+    else:
+        results = map(_kernel_task, tasks)
+    K = np.zeros((n_max + 1, nr, nr, len(s_grid)))
+    for ia, ib, sel, out in results:
+        K[:, ia, ib, sel] = out
+        K[:, ib, ia, sel] = out
+    if normalise:
+        A = np.pi * np.diff(r_bins ** 2)
+        AA = np.outer(A, A)
+        S = np.einsum("nabs,s->nab", K, rdd_histogram_weights(s_grid))
+        K[0] *= (AA / S[0])[..., None]
+        K[1:] -= (S[1:] / AA[None])[..., None] * K[0][None]
     return K
+
+
+def rdd_histogram_weights(s_grid):
+    """``h_i = int hat_i(s) 2 pi s ds``: what the RDD pair histogram holds at node ``i`` per unit
+    pair density for uniformly distributed pairs (its cloud-in-cell assignment is linear between
+    nodes), so ``sum_i h_i K(s_i)`` is the histogram's version of ``int K d^2 s``."""
+    g = np.asarray(s_grid, dtype=float)
+    d = np.diff(g)
+    h = np.zeros(len(g))
+    h[:-1] += d * (2.0 * g[:-1] + g[1:]) / 6.0
+    h[1:] += d * (g[:-1] + 2.0 * g[1:]) / 6.0
+    return 2.0 * np.pi * h
 
 
 def rdd_from_histogram(H, K, nbar):
