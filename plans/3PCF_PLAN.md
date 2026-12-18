@@ -1,6 +1,6 @@
 # Projected three-point correlations (position–position–shape) for periodic boxes: plan
 
-Status: **December 2026; M0–M3b done, M4 and M5 done (V26: the authors run it themselves, M4-8); D1–D12 decided, D13 open.** Branch `feature/threept`
+Status: **December 2026; M0–M3b done, M4 and M5 done (V26: the authors run it themselves, M4-8); D1–D13 decided.** Branch `feature/threept`
 (off `dev`). The prototype is on `feature/threept-prototype`.
 Background: the prototype and design notes in `prototypes/threept/` (method, timings, the case for
 box-only). This plan turns them into milestones and lists the decisions that are still open (§6).
@@ -138,7 +138,7 @@ then checks every term above against an explicit random catalogue. The analogous
 | 2 ✅ | Full-sample method: options validation, reduction (raw sums, analytic random terms, estimator), writer, brute / tree / mp | mp == tree == brute; output layout tests. **Done:** `MeasureIABox.measure_3pcf` (`measure_3pcf_box.py`), the analytic terms and the RDD kernel table in `threept_analytic.py`, kernel options `vertex_range`, `rdd_s_grid` and the shared search; `tests/test_box_measure_3pcf.py` (28: brute-force reductions, random terms against explicit randoms, gg+ and ggg nulls, backends, θ bins, responsivity, masks, validation) + 8 kernel tests. Timing at TNG300 density (86k, Π_max 20, n_max 20, 10 bins): `both` 68 s single-core (gg+ and ggg 20 s with the shared search, RDD pair histogram ~30 s, kernel table 18 s, cached per bins and n_max), 15 s on 4 workers with the table cached |
 | 3a ✅ | Jackknife: union deletion, no edge correction (D7) | realisation k == full measurement without sub-box k; brute == tree == mp. **Done:** `measure_3pcf(num_jk=x^3, n_cov=2)`. The kernel accumulates, in the same pass, what each deleted sub-box removes (a vertex's whole contribution goes to its own box; the triplets with a leg in another box b go to b, as f[W^b W + (W − W^b) W^b] − f S^b); the RDD pair histogram likewise. Each realisation uses its own R, weight sums and volume V(1 − 1/N). Writes every realisation with all its terms, the mean, the std (complex: std Re + i std Im), and the covariance of [Re, Im] for |n| ≤ n_cov. Tests: realisation k == the catalogue without sub-box k (kernel: exact; method: raw sums exact, analytic terms rescaled to V(1 − 1/N)), combination, backends, per-realisation R (+7 method, +5 kernel). Timing at TNG300 density, `both`, n_max 20: N_jk 64 adds ~20 s to the ~50 s run (39 MB output); 24 s on 4 workers |
 | 3b ✅ | **Validation of every analytic random term at realistic densities** (§7a): explicit randoms, null tests, convergence and accuracy of the RDD kernel, limits of validity, timing | every criterion of §7a met; results in `validation/` with a reproducible script and reference outputs. **Done:** `validation/run_3pcf_randoms.py` + `threept_randoms_lib.py`, outputs in `validation/3pcf_randoms/`, write-up in `validation/README.md`. The RDD table is now kink-aware and normalised (see "At M3b"). Every random term, the full estimators and the null tests are consistent with explicit randoms; RDD's amplitude bias is ≤ 8×10⁻⁴. The jackknife std is right on average (median 0.96–0.99), but the mean of the realisations is biased (no edge correction), so the docs must say to use the full-sample ζ |
-| 4 (nearly done) | Validation against external codes and toy catalogues: TreeCorr (padded periodic images), possibly Orpheus, radial-alignment mocks (§7) | agreement at the level set in §7. **So far** (`plans/3PCF_M4_DESIGN.md`):
+| 4 ✅ | Validation against external codes and toy catalogues: TreeCorr (padded periodic images), possibly Orpheus, radial-alignment mocks (§7) | agreement at the level set in §7. **Done** (`plans/3PCF_M4_DESIGN.md`):
 - TreeCorr raw multipoles ≤ 2×10⁻⁷, with a reference file and test class.
 - TreeCorr explicit RDD consistent.
 - Orpheus raw SDD and DDD to machine precision; Orpheus random terms consistent.
@@ -201,7 +201,7 @@ At M3b:
   null; the normalisation leaves ≤ 0.004σ at no cost. A finer grid instead was not taken (2× finer
   + normalisation: 0.001σ for twice the table time).
 
-Still open: D13.
+At M5: D13, aperture-mass statistics, is out of scope for this plan.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
@@ -217,7 +217,7 @@ Still open: D13.
 | D10 ✅ | Where the kernel lives | `pair_kernel.py` (kernel refactor rule: every counting loop in one place), or a new `triplet_kernel.py` reusing its query helpers | a new module that reuses `pair_kernel`'s sample preparation and neighbour query; it is a different accumulation, not another pair weight |
 | D11 ✅ | Performance scope | plain numpy (as the prototype) plus the worker pool; or also look at the neighbour search (50–75% of the prototype's time) | numpy plus the worker pool first; the neighbour search is shared with the 2-point code and is a separate piece of work |
 | D12 ✅ | Responsivity | divide ε by 2R, as measureia's g+; or not, as V26 | divide by 2R, for consistency with the package's 2-point g+ (then a V26 comparison needs the factor) |
-| D13 | Aperture-mass statistics | out of scope; or a later conversion from the multipoles (V26's ⟨NNM_ap⟩, via Orpheus) | out of scope for this plan; the multipole output is what such a conversion needs |
+| D13 ✅ | Aperture-mass statistics | out of scope; or a later conversion from the multipoles (V26's ⟨NNM_ap⟩, via Orpheus) | **out of scope for this plan** (user, 2026-12-18); the multipole output is what such a conversion needs |
 
 ## 7. Validation plan (proposed)
 
